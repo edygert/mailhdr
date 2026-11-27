@@ -1,0 +1,20 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Test tooling
+.pytest_cache/
+
+# Real mail data (PII, live malware). Corpora live in $MAILHDR_CORPUS_DIR outside the repo.
+# Only synthetic and attributed third-party fixtures under tests/fixtures/ are committed.
+/*.mbox
+/*.eml
+/*.msg
+mail-corpora/

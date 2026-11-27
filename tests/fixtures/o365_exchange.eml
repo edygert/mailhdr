@@ -1,0 +1,36 @@
+Received: from DM6PR11MB4321.namprd11.prod.outlook.example (2603:10b6:5:1c0::12)
+ by SJ0PR11MB5678.namprd11.prod.outlook.example with HTTPS; Wed, 11 Nov 2026
+ 14:02:11 +0000
+Received: from BN9PR03CA0123.namprd03.prod.outlook.example (2603:10b6:408:fe::8)
+ by DM6PR11MB4321.namprd11.prod.outlook.example (2603:10b6:5:1c0::12) with
+ Microsoft SMTP Server (version=TLS1_2,
+ cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id 15.20.8158.17; Wed, 11 Nov
+ 2026 14:02:10 +0000
+Received: from BN2PEPF000044A1.namprd02.prod.outlook.example
+ (2603:10b6:408:fe:cafe::4d) by BN9PR03CA0123.outlook.office365.example
+ (2603:10b6:408:fe::8) with Microsoft SMTP Server (version=TLS1_3,
+ cipher=TLS_AES_256_GCM_SHA384) id 15.20.8158.17 via Frontend Transport; Wed,
+ 11 Nov 2026 14:02:10 +0000
+Authentication-Results: spf=pass (sender IP is 203.0.113.40)
+ smtp.mailfrom=example.com; dkim=pass (signature was verified)
+ header.d=example.com;dmarc=pass action=none header.from=example.com;compauth=pass
+ reason=100
+Received-SPF: Pass (protection.outlook.example: domain of example.com designates
+ 203.0.113.40 as permitted sender) receiver=protection.outlook.example;
+ client-ip=203.0.113.40; helo=smtp.example.com; pr=C
+Received: from smtp.example.com (203.0.113.40) by
+ BN2PEPF000044A1.mail.protection.outlook.example (10.167.243.152) with Microsoft
+ SMTP Server (version=TLS1_3, cipher=TLS_AES_256_GCM_SHA384) id 15.20.8158.14
+ via Frontend Transport; Wed, 11 Nov 2026 14:02:09 +0000
+X-MS-Exchange-Organization-OriginalClientIPAddress: 203.0.113.40
+X-Forefront-Antispam-Report: CIP:203.0.113.40;CTRY:US;LANG:en;SCL:1;SRV:;IPV:NLI;SFV:NSPM;H:smtp.example.com;PTR:smtp.example.com;CAT:NONE;SFS:(13230040);DIR:INB;
+X-Originating-IP: [192.0.2.55]
+From: "Carol Admin" <carol@example.com>
+To: dave@example.net
+Subject: Invoice 2026-11
+Date: Wed, 11 Nov 2026 14:02:05 +0000
+Message-ID: <SJ0PR11MB5678ABCDEF0123@SJ0PR11MB5678.namprd11.prod.outlook.example>
+MIME-Version: 1.0
+Content-Type: text/plain
+
+Synthetic test message.

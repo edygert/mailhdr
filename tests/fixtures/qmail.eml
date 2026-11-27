@@ -1,0 +1,13 @@
+Received: from mail.example.net by mailbox.example.net with LMTP;
+	Sat, 14 Nov 2026 11:45:02 +0000
+Received: (qmail 23456 invoked from network); 14 Nov 2026 11:45:01 -0000
+Received: from unknown (HELO smtp.example.com) (203.0.113.12)
+  by mail.example.net with SMTP; 14 Nov 2026 11:45:01 -0000
+Received: (qmail 9876 invoked by uid 1001); 14 Nov 2026 11:44:59 -0000
+From: Ivan <ivan@example.com>
+To: judy@example.net
+Subject: qmail test
+Date: Sat, 14 Nov 2026 11:44:58 +0000
+Message-ID: <20261114114458.9876.qmail@smtp.example.com>
+
+Synthetic test message.

@@ -1,0 +1,25 @@
+Return-Path: <bounce@example.biz>
+Received: from mx.example.net (mx.example.net [198.51.100.2])
+	by mbox.example.net (Postfix) with ESMTP id AAA111
+	for <victim@example.net>; Sun, 15 Nov 2026 12:00:00 +0000 (UTC)
+Authentication-Results: mx.example.net;
+	dkim=fail reason="signature verification failed" header.d=example.biz header.s=s1;
+	spf=softfail (mx.example.net: domain of transitioning bounce@example.biz does not designate 203.0.113.200 as permitted sender) smtp.mailfrom=bounce@example.biz;
+	dmarc=fail (p=REJECT sp=REJECT dis=QUARANTINE) header.from=example.com
+Received: from bank-secure.example.biz (unknown [203.0.113.200])
+	by mx.example.net (Postfix) with ESMTP id BBB222
+	for <victim@example.net>; Sun, 15 Nov 2026 12:05:00 +0000 (UTC)
+Received: from localhost (localhost [127.0.0.1])
+	by bank-secure.example.biz (Postfix) with ESMTP id CCC333;
+	Sun, 15 Nov 2026 13:30:00 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.biz; s=s1;
+	t=1763208000; h=to:subject:date;
+	bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=Zm9yZ2Vk
+From: "security@example.com" <alerts@example.biz>
+Reply-To: <collect@example.info>
+To: victim@example.net
+Subject: Urgent: verify your account
+Date: Sun, 15 Nov 2026 13:29:00 +0000
+Message-ID: <deadbeef@example.biz>
+
+Synthetic test message. Visit https://login.example.biz/verify

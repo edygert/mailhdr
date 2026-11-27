@@ -1,0 +1,41 @@
+Delivered-To: alice@example.net
+Received: by 2002:a05:6214:1c8c:b0:6f2:1a3b:4c5d with SMTP id f12csp1234567qvd;
+        Tue, 10 Nov 2026 08:15:42 -0800 (PST)
+X-Received: by 2002:a17:902:e5c4:b0:21f:5a8e:9b2c with SMTP id u4mr987654plf.12.1762791342123;
+        Tue, 10 Nov 2026 08:15:42 -0800 (PST)
+ARC-Seal: i=1; a=rsa-sha256; t=1762791342; cv=none;
+        d=google.com; s=arc-20240605;
+        b=dGVzdHNpZ25hdHVyZQ==
+ARC-Authentication-Results: i=1; mx.google.com;
+       dkim=pass header.i=@example.org header.s=sel1 header.b=AbCdEf12;
+       spf=pass (google.com: domain of bob@example.org designates 198.51.100.25 as permitted sender) smtp.mailfrom=bob@example.org;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=example.org
+Return-Path: <bob@example.org>
+Received: from mail.example.org (mail.example.org. [198.51.100.25])
+        by mx.google.com with ESMTPS id d9443c01a7336-21f7b2c3d4esi123456plf.200.2026.11.10.08.15.41
+        for <alice@example.net>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Tue, 10 Nov 2026 08:15:41 -0800 (PST)
+Received-SPF: pass (google.com: domain of bob@example.org designates 198.51.100.25 as permitted sender) client-ip=198.51.100.25;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@example.org header.s=sel1 header.b=AbCdEf12;
+       spf=pass (google.com: domain of bob@example.org designates 198.51.100.25 as permitted sender) smtp.mailfrom=bob@example.org;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=example.org
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.org; s=sel1;
+        t=1762791340; x=1763396140; h=from:to:subject:date:message-id:mime-version;
+        bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;
+        b=QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=
+Received: from [192.0.2.10] (unknown [203.0.113.77])
+        (Authenticated sender: bob@example.org)
+        by mail.example.org (Postfix) with ESMTPSA id 4XyZ1234AbC
+        for <alice@example.net>; Tue, 10 Nov 2026 16:15:39 +0000 (UTC)
+From: Bob Sender <bob@example.org>
+To: Alice <alice@example.net>
+Subject: Quarterly figures
+Date: Tue, 10 Nov 2026 16:15:38 +0000
+Message-ID: <CAF1a2b3c4d5e6f@mail.example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+X-Mailer: Thunderbird 128.4.0
+
+Synthetic test message.

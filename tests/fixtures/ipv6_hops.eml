@@ -1,0 +1,17 @@
+Received: from mx6.example.net ([IPv6:2001:db8:100::25])
+	by store.example.net with LMTP id XyZ12345
+	for <mallory@example.net>; Tue, 17 Nov 2026 18:20:04 +0000
+Received: from out6.example.org (out6.example.org [IPv6:2001:db8:200::1])
+	by mx6.example.net (Postfix) with ESMTPS id 4Zz9Yy8Xx7
+	for <mallory@example.net>; Tue, 17 Nov 2026 18:20:03 +0000 (UTC)
+Received: from client.example.org (client.example.org [2001:db8:300::abcd])
+	by out6.example.org (Postfix) with ESMTPSA id 4Ww6Vv5Uu4;
+	Tue, 17 Nov 2026 18:20:01 +0000 (UTC)
+From: Niaj <niaj@example.org>
+To: mallory@example.net
+Subject: IPv6 path
+Date: Tue, 17 Nov 2026 18:20:00 +0000
+Message-ID: <ipv6-hops-1@client.example.org>
+X-Sender-IP: 2001:db8:300::abcd
+
+Synthetic test message.

@@ -1,0 +1,25 @@
+Return-Path: <erin@example.org>
+X-Original-To: frank@example.net
+Delivered-To: frank@example.net
+Received: from mx1.example.net (localhost [127.0.0.1])
+	by mx1.example.net (Postfix) with ESMTP id 8F2A31C0042
+	for <frank@example.net>; Thu, 12 Nov 2026 09:30:05 +0100 (CET)
+Authentication-Results: mx1.example.net; dkim=none; dmarc=none;
+	spf=pass (mx1.example.net: domain of erin@example.org designates 198.51.100.9 as permitted sender) smtp.mailfrom=erin@example.org
+Received: from relay.example.org (relay.example.org [198.51.100.9])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	 key-exchange X25519 server-signature RSA-PSS (2048 bits))
+	(No client certificate requested)
+	by mx1.example.net (Postfix) with ESMTPS id 4Ab3Cd5Ef6
+	for <frank@example.net>; Thu, 12 Nov 2026 09:30:04 +0100 (CET)
+Received: from workstation.internal.example.org (unknown [10.20.30.40])
+	by relay.example.org (Postfix) with ESMTP id 1122334455
+	for <frank@example.net>; Thu, 12 Nov 2026 08:30:02 +0000 (UTC)
+From: Erin <erin@example.org>
+To: frank@example.net
+Subject: Meeting notes
+Date: Thu, 12 Nov 2026 08:30:01 +0000
+Message-ID: <20261112083001.1122334455@relay.example.org>
+User-Agent: Mutt/2.2.12
+
+Synthetic test message.

@@ -1,0 +1,30 @@
+[project]
+name = "mailhdr"
+version = "0.1.0"
+description = "Offline email header analyzer: Received-chain timeline, recorded SPF/DKIM/DMARC, spoofing checks, IOC extraction"
+readme = "README.md"
+authors = [
+    { name = "Evan H. Dygert", email = "evand@dygertconsulting.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "mail-parser==4.12.0",
+]
+
+[project.scripts]
+mailhdr = "mailhdr.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "corpus: tests over real-mail corpora; skipped unless MAILHDR_CORPUS_DIR is set",
+]

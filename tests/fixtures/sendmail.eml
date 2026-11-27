@@ -1,0 +1,16 @@
+Received: from gw.example.com (gw.example.com [192.0.2.80])
+	by mail.example.net (8.17.1/8.17.1) with ESMTP id 5ACAb1Xy012345
+	for <grace@example.net>; Fri, 13 Nov 2026 10:00:12 -0500
+Received: from host.example.com (host.example.com [192.0.2.81] (may be forged))
+	by gw.example.com (8.15.2/8.15.2) with ESMTP id 5ACFa0Ab001122;
+	Fri, 13 Nov 2026 15:00:10 GMT
+Received: (from heidi@localhost)
+	by host.example.com (8.15.2/8.15.2/Submit) id 5ACFa0Zz001100;
+	Fri, 13 Nov 2026 15:00:09 GMT
+From: Heidi <heidi@example.com>
+To: grace@example.net
+Subject: Status
+Date: Fri, 13 Nov 2026 15:00:08 +0000
+Message-ID: <202611131500.5ACFa0Zz001100@host.example.com>
+
+Synthetic test message.

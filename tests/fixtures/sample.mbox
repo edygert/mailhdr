@@ -1,0 +1,204 @@
+From MAILER-DAEMON Fri Nov 27 20:36:14 2026
+Delivered-To: alice@example.net
+Received: by 2002:a05:6214:1c8c:b0:6f2:1a3b:4c5d with SMTP id f12csp1234567qvd;
+        Tue, 10 Nov 2026 08:15:42 -0800 (PST)
+X-Received: by 2002:a17:902:e5c4:b0:21f:5a8e:9b2c with SMTP id u4mr987654plf.12.1762791342123;
+        Tue, 10 Nov 2026 08:15:42 -0800 (PST)
+ARC-Seal: i=1; a=rsa-sha256; t=1762791342; cv=none;
+        d=google.com; s=arc-20240605;
+        b=dGVzdHNpZ25hdHVyZQ==
+ARC-Authentication-Results: i=1; mx.google.com;
+       dkim=pass header.i=@example.org header.s=sel1 header.b=AbCdEf12;
+       spf=pass (google.com: domain of bob@example.org designates 198.51.100.25 as permitted sender) smtp.mailfrom=bob@example.org;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=example.org
+Return-Path: <bob@example.org>
+Received: from mail.example.org (mail.example.org. [198.51.100.25])
+        by mx.google.com with ESMTPS id d9443c01a7336-21f7b2c3d4esi123456plf.200.2026.11.10.08.15.41
+        for <alice@example.net>
+        (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);
+        Tue, 10 Nov 2026 08:15:41 -0800 (PST)
+Received-SPF: pass (google.com: domain of bob@example.org designates 198.51.100.25 as permitted sender) client-ip=198.51.100.25;
+Authentication-Results: mx.google.com;
+       dkim=pass header.i=@example.org header.s=sel1 header.b=AbCdEf12;
+       spf=pass (google.com: domain of bob@example.org designates 198.51.100.25 as permitted sender) smtp.mailfrom=bob@example.org;
+       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=example.org
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.org; s=sel1;
+        t=1762791340; x=1763396140; h=from:to:subject:date:message-id:mime-version;
+        bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;
+        b=QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=
+Received: from [192.0.2.10] (unknown [203.0.113.77])
+        (Authenticated sender: bob@example.org)
+        by mail.example.org (Postfix) with ESMTPSA id 4XyZ1234AbC
+        for <alice@example.net>; Tue, 10 Nov 2026 16:15:39 +0000 (UTC)
+From: Bob Sender <bob@example.org>
+To: Alice <alice@example.net>
+Subject: Quarterly figures
+Date: Tue, 10 Nov 2026 16:15:38 +0000
+Message-ID: <CAF1a2b3c4d5e6f@mail.example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+X-Mailer: Thunderbird 128.4.0
+
+Synthetic test message.
+
+From MAILER-DAEMON Fri Nov 27 20:36:14 2026
+Received: from mx6.example.net ([IPv6:2001:db8:100::25])
+	by store.example.net with LMTP id XyZ12345
+	for <mallory@example.net>; Tue, 17 Nov 2026 18:20:04 +0000
+Received: from out6.example.org (out6.example.org [IPv6:2001:db8:200::1])
+	by mx6.example.net (Postfix) with ESMTPS id 4Zz9Yy8Xx7
+	for <mallory@example.net>; Tue, 17 Nov 2026 18:20:03 +0000 (UTC)
+Received: from client.example.org (client.example.org [2001:db8:300::abcd])
+	by out6.example.org (Postfix) with ESMTPSA id 4Ww6Vv5Uu4;
+	Tue, 17 Nov 2026 18:20:01 +0000 (UTC)
+From: Niaj <niaj@example.org>
+To: mallory@example.net
+Subject: IPv6 path
+Date: Tue, 17 Nov 2026 18:20:00 +0000
+Message-ID: <ipv6-hops-1@client.example.org>
+X-Sender-IP: 2001:db8:300::abcd
+
+Synthetic test message.
+
+From MAILER-DAEMON Fri Nov 27 20:36:14 2026
+Received: from good.example.net (good.example.net [198.51.100.30])
+	by mx.example.net (Postfix) with ESMTP id DDD444
+	for <kim@example.net>; Mon, 16 Nov 2026 07:00:05 +0000 (UTC)
+Received: from broken.example.com (broken.example.com [203.0.113.31]
+	by good.example.net (Postfix with ESMTP id EEE555;
+	Mon, 16 Nov 2026 07:00:03 +0000 (UTC)
+Received: from origin.example.com ([203.0.113.32]) by broken.example.com
+	with SMTP id FFF666; Someday, 99 Smarch 20X6 25:61:61 +9999
+From: Lee <lee@example.com>
+To: kim@example.net
+Subject: Malformed
+Date: Mon, 16 Nov 2026 07:00:00 +0000
+Message-ID: <malformed-1@example.com>
+
+Synthetic test message.
+
+From MAILER-DAEMON Fri Nov 27 20:36:14 2026
+Received: from DM6PR11MB4321.namprd11.prod.outlook.example (2603:10b6:5:1c0::12)
+ by SJ0PR11MB5678.namprd11.prod.outlook.example with HTTPS; Wed, 11 Nov 2026
+ 14:02:11 +0000
+Received: from BN9PR03CA0123.namprd03.prod.outlook.example (2603:10b6:408:fe::8)
+ by DM6PR11MB4321.namprd11.prod.outlook.example (2603:10b6:5:1c0::12) with
+ Microsoft SMTP Server (version=TLS1_2,
+ cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id 15.20.8158.17; Wed, 11 Nov
+ 2026 14:02:10 +0000
+Received: from BN2PEPF000044A1.namprd02.prod.outlook.example
+ (2603:10b6:408:fe:cafe::4d) by BN9PR03CA0123.outlook.office365.example
+ (2603:10b6:408:fe::8) with Microsoft SMTP Server (version=TLS1_3,
+ cipher=TLS_AES_256_GCM_SHA384) id 15.20.8158.17 via Frontend Transport; Wed,
+ 11 Nov 2026 14:02:10 +0000
+Authentication-Results: spf=pass (sender IP is 203.0.113.40)
+ smtp.mailfrom=example.com; dkim=pass (signature was verified)
+ header.d=example.com;dmarc=pass action=none header.from=example.com;compauth=pass
+ reason=100
+Received-SPF: Pass (protection.outlook.example: domain of example.com designates
+ 203.0.113.40 as permitted sender) receiver=protection.outlook.example;
+ client-ip=203.0.113.40; helo=smtp.example.com; pr=C
+Received: from smtp.example.com (203.0.113.40) by
+ BN2PEPF000044A1.mail.protection.outlook.example (10.167.243.152) with Microsoft
+ SMTP Server (version=TLS1_3, cipher=TLS_AES_256_GCM_SHA384) id 15.20.8158.14
+ via Frontend Transport; Wed, 11 Nov 2026 14:02:09 +0000
+X-MS-Exchange-Organization-OriginalClientIPAddress: 203.0.113.40
+X-Forefront-Antispam-Report: CIP:203.0.113.40;CTRY:US;LANG:en;SCL:1;SRV:;IPV:NLI;SFV:NSPM;H:smtp.example.com;PTR:smtp.example.com;CAT:NONE;SFS:(13230040);DIR:INB;
+X-Originating-IP: [192.0.2.55]
+From: "Carol Admin" <carol@example.com>
+To: dave@example.net
+Subject: Invoice 2026-11
+Date: Wed, 11 Nov 2026 14:02:05 +0000
+Message-ID: <SJ0PR11MB5678ABCDEF0123@SJ0PR11MB5678.namprd11.prod.outlook.example>
+MIME-Version: 1.0
+Content-Type: text/plain
+
+Synthetic test message.
+
+From MAILER-DAEMON Fri Nov 27 20:36:14 2026
+Return-Path: <erin@example.org>
+X-Original-To: frank@example.net
+Delivered-To: frank@example.net
+Received: from mx1.example.net (localhost [127.0.0.1])
+	by mx1.example.net (Postfix) with ESMTP id 8F2A31C0042
+	for <frank@example.net>; Thu, 12 Nov 2026 09:30:05 +0100 (CET)
+Authentication-Results: mx1.example.net; dkim=none; dmarc=none;
+	spf=pass (mx1.example.net: domain of erin@example.org designates 198.51.100.9 as permitted sender) smtp.mailfrom=erin@example.org
+Received: from relay.example.org (relay.example.org [198.51.100.9])
+	(using TLSv1.3 with cipher TLS_AES_256_GCM_SHA384 (256/256 bits)
+	 key-exchange X25519 server-signature RSA-PSS (2048 bits))
+	(No client certificate requested)
+	by mx1.example.net (Postfix) with ESMTPS id 4Ab3Cd5Ef6
+	for <frank@example.net>; Thu, 12 Nov 2026 09:30:04 +0100 (CET)
+Received: from workstation.internal.example.org (unknown [10.20.30.40])
+	by relay.example.org (Postfix) with ESMTP id 1122334455
+	for <frank@example.net>; Thu, 12 Nov 2026 08:30:02 +0000 (UTC)
+From: Erin <erin@example.org>
+To: frank@example.net
+Subject: Meeting notes
+Date: Thu, 12 Nov 2026 08:30:01 +0000
+Message-ID: <20261112083001.1122334455@relay.example.org>
+User-Agent: Mutt/2.2.12
+
+Synthetic test message.
+
+From MAILER-DAEMON Fri Nov 27 20:36:14 2026
+Received: from mail.example.net by mailbox.example.net with LMTP;
+	Sat, 14 Nov 2026 11:45:02 +0000
+Received: (qmail 23456 invoked from network); 14 Nov 2026 11:45:01 -0000
+Received: from unknown (HELO smtp.example.com) (203.0.113.12)
+  by mail.example.net with SMTP; 14 Nov 2026 11:45:01 -0000
+Received: (qmail 9876 invoked by uid 1001); 14 Nov 2026 11:44:59 -0000
+From: Ivan <ivan@example.com>
+To: judy@example.net
+Subject: qmail test
+Date: Sat, 14 Nov 2026 11:44:58 +0000
+Message-ID: <20261114114458.9876.qmail@smtp.example.com>
+
+Synthetic test message.
+
+From MAILER-DAEMON Fri Nov 27 20:36:14 2026
+Received: from gw.example.com (gw.example.com [192.0.2.80])
+	by mail.example.net (8.17.1/8.17.1) with ESMTP id 5ACAb1Xy012345
+	for <grace@example.net>; Fri, 13 Nov 2026 10:00:12 -0500
+Received: from host.example.com (host.example.com [192.0.2.81] (may be forged))
+	by gw.example.com (8.15.2/8.15.2) with ESMTP id 5ACFa0Ab001122;
+	Fri, 13 Nov 2026 15:00:10 GMT
+Received: (from heidi@localhost)
+	by host.example.com (8.15.2/8.15.2/Submit) id 5ACFa0Zz001100;
+	Fri, 13 Nov 2026 15:00:09 GMT
+From: Heidi <heidi@example.com>
+To: grace@example.net
+Subject: Status
+Date: Fri, 13 Nov 2026 15:00:08 +0000
+Message-ID: <202611131500.5ACFa0Zz001100@host.example.com>
+
+Synthetic test message.
+
+From MAILER-DAEMON Fri Nov 27 20:36:14 2026
+Return-Path: <bounce@example.biz>
+Received: from mx.example.net (mx.example.net [198.51.100.2])
+	by mbox.example.net (Postfix) with ESMTP id AAA111
+	for <victim@example.net>; Sun, 15 Nov 2026 12:00:00 +0000 (UTC)
+Authentication-Results: mx.example.net;
+	dkim=fail reason="signature verification failed" header.d=example.biz header.s=s1;
+	spf=softfail (mx.example.net: domain of transitioning bounce@example.biz does not designate 203.0.113.200 as permitted sender) smtp.mailfrom=bounce@example.biz;
+	dmarc=fail (p=REJECT sp=REJECT dis=QUARANTINE) header.from=example.com
+Received: from bank-secure.example.biz (unknown [203.0.113.200])
+	by mx.example.net (Postfix) with ESMTP id BBB222
+	for <victim@example.net>; Sun, 15 Nov 2026 12:05:00 +0000 (UTC)
+Received: from localhost (localhost [127.0.0.1])
+	by bank-secure.example.biz (Postfix) with ESMTP id CCC333;
+	Sun, 15 Nov 2026 13:30:00 +0000 (UTC)
+DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.biz; s=s1;
+	t=1763208000; h=to:subject:date;
+	bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=Zm9yZ2Vk
+From: "security@example.com" <alerts@example.biz>
+Reply-To: <collect@example.info>
+To: victim@example.net
+Subject: Urgent: verify your account
+Date: Sun, 15 Nov 2026 13:29:00 +0000
+Message-ID: <deadbeef@example.biz>
+
+Synthetic test message. Visit https://login.example.biz/verify
+

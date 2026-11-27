@@ -99,6 +99,8 @@ Dependencies are pinned to the latest stable release on PyPI as checked on 2026-
 ## Target layout
 ```
 PLAN.md                    # copy of this plan; phase checkboxes are the source of truth for progress
+LICENSE                    # MIT
+README.md                  # summary, license, test data sources; install and usage added in Phase 6
 pyproject.toml             # deps: mail-parser (pinned in Phase 0); dev: pytest
 .python-version            # 3.12
 docs/evaluation.md         # Phase 0 results
@@ -184,11 +186,23 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
   - the loader yields 1 message per `.eml` and N messages for `sample.mbox`;
   - with the synthetic fixture `unescaped_from.mbox` (2 messages, one with an unescaped
     quoted-printable body line `From first …`), the loader yields 2 messages; `stdlib` mode
-    yields 3;
+    yields 3.
 - **Status: complete (2026-11-27).** `uv run pytest`: 34 passed.
   The 3 Nazario mbox files split into the same message counts in `strict` and `stdlib` modes
   (438, 403, 481).
 - **Exit criteria:** `uv run pytest` passes; `uv run mailhdr --help` runs.
+
+## Repository setup (between Phases 1 and 2)
+- [x] Initialize the local git repository and commit Phases 0 and 1. Real mail data is excluded by
+      `.gitignore` rules for root-level `.mbox`, `.eml`, and `.msg` files and `mail-corpora/`.
+- [x] Add the MIT `LICENSE`. Declare `license = "MIT"` and `license-files = ["LICENSE"]` in
+      `pyproject.toml` (PEP 639). The built wheel carries `License-Expression: MIT` and the
+      `LICENSE` file.
+- [x] `README.md`: a project summary, a license section (including the upstream licenses of
+      `tests/fixtures/thirdparty/`), and a test data sources section: a table of the committed
+      fixtures and a table of the 3 external public corpora (`spamassassin/`, `nazario/`,
+      `phishing_pot/`) with source URL, files fetched, size on disk, message count, and license.
+- **Status: complete (2026-11-27).**
 
 ## Phase 2: Hops and timeline
 Read first: `PLAN.md`, `docs/evaluation.md` (actual mail-parser hop keys), `src/mailhdr/model.py`.
@@ -283,10 +297,17 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/cli.py`.
 
 ## Phase 6: Documentation and end-to-end verification
 Read first: `PLAN.md`, `docs/evaluation.md`.
-- [ ] `README.md`: install (`uv tool install .`), usage examples, the statement that the tool is
+- [ ] `README.md`: keep the existing license and test data sources sections, and update the status
+      line. Add install (`uv tool install .`), usage examples, the statement that the tool is
       offline only and recorded auth results are not verified, the registrable-domain heuristic
       limitation, and third-party attributions (mail-parser Apache-2.0, and decode-spam-headers MIT
-      if any tables were ported).
+      if any tables were ported). Update the sentence that says no corpus test exists yet.
+- [ ] `tests/test_corpus.py`: 1 `@pytest.mark.corpus` test per corpus, for `spamassassin/`,
+      `nazario/`, and `phishing_pot/` (and `lore/` if it was fetched). Each test skips when its
+      subdirectory is absent. Each test runs the full analysis over every message and asserts:
+      0 unhandled exceptions, the message count recorded in `docs/evaluation.md` (6,047, 1,322,
+      500), and a Received parse rate (parsed `Hop`s / Received headers, from `hops.py`) at or above
+      the mail-parser baseline in `docs/evaluation.md` (0.9997, 0.9995, 1.0000).
 - [ ] Run the verification checks below and record the results in `PLAN.md`.
 - **Exit criteria:** every box in `PLAN.md` is checked.
 
@@ -302,5 +323,5 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
    - 0 unhandled exceptions across all corpora,
    - the Received parse rate for each corpus is at least the mail-parser baseline recorded in
      `docs/evaluation.md`,
-   - the count of high-severity Findings on `lore/`, if it was fetched (legitimate mail),
-     legitimate mail, is recorded in `PLAN.md` as the false-positive baseline.
+   - if `lore/` was fetched, the count of high-severity Findings on it (legitimate mail) is
+     recorded in `PLAN.md` as the false-positive baseline.

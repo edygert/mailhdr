@@ -49,7 +49,7 @@ decoded segment, so that evidence is never decoded text.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from email.header import decode_header
 
@@ -149,6 +149,44 @@ def _resinfo(
     return ar
 
 
+def _split_authserv_id(segments: list[str]) -> tuple[str | None, list[str]]:
+    """Return (authserv-id, result segments). A first segment containing ``=`` is a result."""
+    first = strip_comments(unfold(segments[0]))
+    if "=" in first:
+        return None, segments
+    words = first.split()
+    return (_unquote(words[0]) if words else None), segments[1:]
+
+
+def _split_arc_instance(value: str) -> tuple[int | None, str, str | None]:
+    """Split an AAR value into (instance number, AR-syntax body, original value or None).
+
+    The third item is the original value when RFC 2047 encoded words were decoded, else None.
+    The instance number is None, and the body is the whole value, when there is no ``i=N;``.
+    """
+    raw: str | None = None
+    if (decoded := decode_encoded_words(value)) is not None:
+        raw = value.strip()
+        value = decoded
+    segments = split_top_level(value, ";")
+    m = _ARC_INSTANCE_RE.match(strip_comments(unfold(segments[0])))
+    if m is None:
+        return None, value, raw
+    body = value[len(segments[0]) + 1 :] if len(segments) > 1 else ""
+    return int(m.group(1)), body, raw
+
+
+def arc_authserv_id(value: str) -> tuple[int | None, str | None]:
+    """Return (instance number, authserv-id) of an ``ARC-Authentication-Results`` value.
+
+    The authserv-id is returned also when the header records no method results, as in
+    ``i=1; mx.example.net``.
+    """
+    instance, body, _ = _split_arc_instance(value)
+    authserv_id, _ = _split_authserv_id(split_top_level(body, ";"))
+    return instance, authserv_id
+
+
 def parse_authentication_results(
     value: str,
     source_header: str = AUTHENTICATION_RESULTS,
@@ -163,16 +201,7 @@ def parse_authentication_results(
     if (decoded := decode_encoded_words(value)) is not None:
         raw = value.strip() if raw is None else raw
         value = decoded
-    segments = split_top_level(value, ";")
-    first = strip_comments(unfold(segments[0]))
-    recorded_by: str | None
-    if "=" in first:
-        recorded_by = None
-        rest = segments
-    else:
-        words = first.split()
-        recorded_by = _unquote(words[0]) if words else None
-        rest = segments[1:]
+    recorded_by, rest = _split_authserv_id(split_top_level(value, ";"))
     results: list[AuthResult] = []
     for segment in rest:
         if strip_comments(unfold(segment)).lower() == "none":
@@ -185,18 +214,8 @@ def parse_authentication_results(
 
 def parse_arc_authentication_results(value: str) -> list[AuthResult]:
     """Parse an ``ARC-Authentication-Results`` value: ``i=N;`` then the AR syntax."""
-    raw: str | None = None
-    if (decoded := decode_encoded_words(value)) is not None:
-        raw = value.strip()
-        value = decoded
-    segments = split_top_level(value, ";")
-    m = _ARC_INSTANCE_RE.match(strip_comments(unfold(segments[0])))
-    if m is None:
-        return parse_authentication_results(value, ARC_AUTHENTICATION_RESULTS, raw=raw)
-    body = value[len(segments[0]) + 1 :] if len(segments) > 1 else ""
-    return parse_authentication_results(
-        body, ARC_AUTHENTICATION_RESULTS, int(m.group(1)), raw=raw
-    )
+    instance, body, raw = _split_arc_instance(value)
+    return parse_authentication_results(body, ARC_AUTHENTICATION_RESULTS, instance, raw=raw)
 
 
 def parse_tag_list(value: str) -> dict[str, str]:
@@ -303,12 +322,18 @@ def auth_from_headers(
     results: list[AuthResult] = []
     dkim: list[DkimSig] = []
     seals: list[AuthResult] = []
+    # Instance number -> authserv-id of the first AAR header with that instance number. Read from
+    # the header itself, because an AAR such as "i=1; mx.example.net" yields no AuthResult.
+    aar_ids: dict[int, str] = {}
     for name, value in headers:
         key = name.strip().lower()
         if key == "authentication-results":
             results.extend(parse_authentication_results(value))
         elif key == "arc-authentication-results":
             results.extend(parse_arc_authentication_results(value))
+            instance, authserv_id = arc_authserv_id(value)
+            if instance is not None and authserv_id is not None:
+                aar_ids.setdefault(instance, authserv_id)
         elif key == "arc-seal":
             if (seal := parse_arc_seal(value)) is not None:
                 seals.append(seal)
@@ -318,23 +343,10 @@ def auth_from_headers(
                 results.append(spf)
         elif key == "dkim-signature":
             dkim.append(parse_dkim_signature(value))
-    _attach_seal_authserv_ids(seals, results)
-    return results, dkim
-
-
-def _attach_seal_authserv_ids(seals: Sequence[AuthResult], results: Sequence[AuthResult]):
-    """Set each ARC-Seal's ``recorded_by`` from the AAR header with the same instance number."""
-    by_instance: dict[int, str] = {}
-    for ar in results:
-        if (
-            ar.source_header == ARC_AUTHENTICATION_RESULTS
-            and ar.arc_instance is not None
-            and ar.recorded_by is not None
-        ):
-            by_instance.setdefault(ar.arc_instance, ar.recorded_by)
     for seal in seals:
         if seal.arc_instance is not None:
-            seal.recorded_by = by_instance.get(seal.arc_instance)
+            seal.recorded_by = aar_ids.get(seal.arc_instance)
+    return results, dkim
 
 
 def auth_from_parsed(parsed: MailParser) -> tuple[list[AuthResult], list[DkimSig]]:

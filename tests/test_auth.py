@@ -124,6 +124,16 @@ def test_arc_with_2_instances():
     ]
 
 
+def test_arc_seal_authserv_id_from_aar_without_results():
+    headers = [
+        ("ARC-Seal", "i=1; a=rsa-sha256; t=1762791342; cv=none; d=example.com; s=arc1; b=BBBB"),
+        ("ARC-Authentication-Results", "i=1; mx1.example.com"),
+    ]
+    results, _ = auth_from_headers(headers)
+    [seal] = results
+    assert (seal.source_header, seal.recorded_by) == (ARC_SEAL, "mx1.example.com")
+
+
 def test_received_spf():
     spf = parse_received_spf(
         "Pass (mybox.example.org: domain of a@example.com designates 192.0.2.1 as permitted"

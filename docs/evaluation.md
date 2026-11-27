@@ -104,6 +104,31 @@ Parse rate = parsed hops / Received headers. A parsed hop has at least 1 key bes
 
 These parse rates are the baseline for the Phase 6 corpus test.
 
+### Authentication headers (Phase 3, `mailhdr.auth`)
+
+Counts are headers in the corpus and `AuthResult` objects produced from them. SpamAssassin
+(2002–2003) contains none of these headers. The run raised 0 exceptions on 7,869 messages.
+
+| Corpus | Authentication-Results | ARC-Authentication-Results | ARC-Seal | Received-SPF | DKIM-Signature |
+|---|---|---|---|---|---|
+| nazario | 883 headers, 2,731 results | 938 headers, 2,976 results | 938 | 90 | 753 |
+| phishing_pot | 500 headers, 1,759 results | 66 headers, 191 results | 66 | 504 | 69 |
+
+- **RFC 2047-encoded values:** 60 of the 500 phishing_pot Authentication-Results values consist
+  entirely of `=?utf-8?B?...?=` encoded words, which RFC 8601 does not permit. Parsed without
+  decoding, they produced invalid method names such as `yng`. `auth.py` decodes them before
+  parsing and keeps the encoded value in `AuthResult.raw`.
+- **No `recorded_by`:** 25 results. In each, the header names no recording host:
+  - 17 phishing_pot Authentication-Results results come from Exchange Online headers without an
+    authserv-id.
+  - 8 nazario Received-SPF results have neither a `receiver=` key nor a `host:` comment prefix
+    (`pass (domain of paypal.com designates ...)`).
+- **ARC-Seal `recorded_by`:** 3 nazario messages carry an ARC-Authentication-Results header with an
+  authserv-id and no method results (`i=1; c15o223v.mwprem.net`). The ARC-Seal lookup therefore
+  reads the authserv-id from each ARC-Authentication-Results header, not from the parsed results.
+- **Methods seen:** `dkim`, `spf`, `dmarc`, `arc`, `auth`, `compauth`, and `dara` (Exchange
+  Online, 8 results). 0 DKIM signatures omit `from` from `h=`.
+
 The raw-only hops in SpamAssassin come from 3 causes:
 - headers wrapped in `[...]`,
 - `;` used as a clause separator,

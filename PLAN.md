@@ -257,7 +257,8 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/_tokens.py`.
     holds the original encoded value.
 - [x] Parse `ARC-Authentication-Results` (strip the `i=N;` prefix), and the `ARC-Seal` `cv=` value
       for each instance. An ARC-Seal's `recorded_by` is the authserv-id of the AAR with the same
-      instance number.
+      instance number, read from the AAR header, because an AAR such as `i=1; host` has an
+      authserv-id and no method results (3 nazario messages).
 - [x] Parse `Received-SPF` (RFC 7208 §9.1): the result, `client-ip`, `envelope-from`, `helo`.
       `recorded_by` is the `receiver=` key, else the host name before `:` in the comment.
 - [x] Parse `DKIM-Signature`: the tag=value list (`v a c d s t x h bh`). Convert `t=`/`x=` to
@@ -265,12 +266,13 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/_tokens.py`.
 - [x] Every result carries the label `recorded_by=<authserv-id>, verified=false`.
 - [x] Tests: AR with comments, AR with multiple methods, ARC with 2 instances, DKIM with folded
       `b=`.
-- **Status: complete (2026-11-27).** `uv run pytest`: 99 passed (also under `unshare -rn`).
+- **Status: complete (2026-11-27).** `uv run pytest`: 100 passed (also under `unshare -rn`).
   Corpus run over spamassassin, nazario, and phishing_pot: 0 exceptions. The 3 corpora hold
   1,383 Authentication-Results, 1,004 ARC-Authentication-Results, 1,004 ARC-Seal, 594
   Received-SPF, and 822 DKIM-Signature headers (spamassassin has none). They yield 4,490 AR,
-  3,167 AAR, 1,004 ARC-Seal, and 594 Received-SPF results. 28 results have no `recorded_by`
-  (11 nazario, 17 phishing_pot).
+  3,167 AAR, 1,004 ARC-Seal, and 594 Received-SPF results. 25 results have no `recorded_by`
+  (8 nazario Received-SPF, 17 phishing_pot Exchange Online Authentication-Results); in each,
+  the header names no recording host. Details in `docs/evaluation.md`.
 - **Exit criteria:** `uv run pytest` passes.
 
 ## Phase 4: Anomalies and IOCs

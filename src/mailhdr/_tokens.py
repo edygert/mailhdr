@@ -70,6 +70,41 @@ def _scan(value: str) -> tuple[str, list[str]]:
     return "".join(outside), comments
 
 
+def split_top_level(value: str, sep: str = ";") -> list[str]:
+    """Split ``value`` on each ``sep`` character that is outside comments and quoted strings.
+
+    The returned segments keep their comments, quoted strings, and surrounding whitespace.
+    ``sep`` must be a single character other than ``(``, ``)``, ``"``, and ``\\``.
+    """
+    segments: list[str] = []
+    current: list[str] = []
+    depth = 0
+    in_quote = False
+    i = 0
+    n = len(value)
+    while i < n:
+        ch = value[i]
+        if ch == "\\" and i + 1 < n and (depth > 0 or in_quote):
+            current.append(value[i : i + 2])
+            i += 2
+            continue
+        if depth == 0 and ch == '"':
+            in_quote = not in_quote
+        elif not in_quote and ch == "(":
+            depth += 1
+        elif not in_quote and ch == ")" and depth > 0:
+            depth -= 1
+        elif depth == 0 and not in_quote and ch == sep:
+            segments.append("".join(current))
+            current = []
+            i += 1
+            continue
+        current.append(ch)
+        i += 1
+    segments.append("".join(current))
+    return segments
+
+
 def strip_comments(value: str) -> str:
     """Return ``value`` with all comments removed and runs of whitespace collapsed to 1 space."""
     outside, _ = _scan(value)

@@ -43,7 +43,7 @@ Test conditions:
   - `date_utc` is an ISO 8601 string, or `None` when the date did not parse.
   - `delay` is `int 0` on hop 1 and a float number of seconds after that.
 - **Constraint: `delay` is unreliable.** It is `0` when either adjacent timestamp is missing, so
-  `0` is ambiguous. `timeline.py` must recompute delays from parsed timestamps and treat a missing
+  `0` is ambiguous. `hops.py` must recompute delays from parsed timestamps and treat a missing
   timestamp as `None`.
 - **Constraint: unparsed hops.** A hop that fails lexical parsing is returned as `{"raw", "hop",
   "delay"}` with no other keys. It is not dropped, so hop count stays equal to header count.
@@ -74,7 +74,7 @@ Test conditions:
     custom regex because `datetime.fromisoformat` on 3.10 rejects it) and `MM/DD/YYYY HH:MM:SS`
     (55).
   - Spamware forms such as `Jul, DD YYYY H:MM:SS AM -ZZZZ` (at least 116 among the 12 most frequent forms) stay unparsed
-    and are reported as `received_date_unparsed` (a forgery indicator).
+    and are recorded as the hop parse error `received_date_unparsed`.
 
 ## Synthetic fixtures (`tests/fixtures/*.eml`): mail-parser 4.12.0
 

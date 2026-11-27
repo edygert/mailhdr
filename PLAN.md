@@ -106,8 +106,8 @@ pyproject.toml             # deps: mail-parser (pinned in Phase 0); dev: pytest
 docs/evaluation.md         # Phase 0 results
 src/mailhdr/
   __init__.py  cli.py  loader.py  model.py
-  hops.py                  # adapter: mail-parser receiveds -> Hop; From-clause split; TLS flag
-  timeline.py  auth.py  anomalies.py  iocs.py  _tokens.py
+  hops.py                  # adapter: mail-parser receiveds -> Hop; From-clause split; TLS flag; UTC dates
+  auth.py  anomalies.py  iocs.py  _tokens.py
   output/text.py  output/json_out.py  output/csv_out.py
 tests/fixtures/*.eml  tests/fixtures/sample.mbox  tests/test_*.py
 ```
@@ -204,11 +204,18 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
       `phishing_pot/`) with source URL, files fetched, size on disk, message count, and license.
 - **Status: complete (2026-11-27).**
 
-## Phase 2: Hops and timeline
+## Phase 2: Hops
 Read first: `PLAN.md`, `docs/evaluation.md` (actual mail-parser hop keys), `src/mailhdr/model.py`.
-- [ ] `_tokens.py`: a parenthesis-depth-aware `strip_comments()` and `extract_comments()` (shared
+
+Scope change (2026-11-27): the timeline Finding rules (`timestamp_reversal`,
+`hop_delay_exceeded`, `from_by_mismatch`, `date_header_skew`, and a `received_date_unparsed`
+Finding) and `timeline.py` were removed from this project. On the 3 corpora, the first-draft rules
+fired on up to 4,769 of 6,047 SpamAssassin messages, and the proposed revisions were fitted to
+small samples with no external validation. Phase 2 records parse results only and produces no
+Findings.
+- [x] `_tokens.py`: a parenthesis-depth-aware `strip_comments()` and `extract_comments()` (shared
       with Phase 3).
-- [ ] `hops.py`: convert mail-parser `receiveds` entries to `Hop` objects in origin-first order.
+- [x] `hops.py`: convert mail-parser `receiveds` entries to `Hop` objects in origin-first order.
   - From the `from` clause, extract three values separately: the HELO name, the rDNS name, and
     the bracketed IP (`[IPv4]`, `[IPv6:…]`). Validate the IP with `ipaddress.ip_address`.
   - `tls = True` when `with` is ESMTPS/ESMTPSA or a cipher/version comment is present.
@@ -220,20 +227,23 @@ Read first: `PLAN.md`, `docs/evaluation.md` (actual mail-parser hop keys), `src/
     `with` values with `_tokens.py` (Gmail puts the TLS comment in `for`; Postfix puts it in
     `from`).
   - Date fallback chain when `date_utc` is None:
-    1. `email.utils.parsedate_to_datetime` (accepts 159 of the 607 corpus failures),
+    1. `email.utils.parsedate_to_datetime` (accepts 159 of the 607 corpus failures), first as
+       is, then with fractional seconds (`HH:MM:SS.mmm`) removed and restored as microseconds
+       (added after the corpus run: 9 Nazario dates have this form),
     2. a regex for `YYYY-MM-DD HH:MM:SS[.fraction] +ZZZZ [UTC]`,
     3. a regex for `MM/DD/YYYY HH:MM:SS`, treated as having no zone;
-    4. anything else becomes a `received_date_unparsed` Finding.
-  - Recompute `delay_s` from parsed timestamps; `None` when either timestamp is missing. Do not use
-    mail-parser's `delay`, which is 0 when a timestamp is missing.
-- [ ] `timeline.py`: normalize timestamps to UTC (keep the original offset string) and produce
-      Findings:
-  - `timestamp_reversal` (negative delay),
-  - `hop_delay_exceeded` (`--max-hop-delay`, default 3600 s),
-  - `from_by_mismatch` (hop i's from_ip/from_rdns versus hop i-1's by_host),
-  - `date_header_skew` (`Date:` versus the first hop's timestamp, beyond the threshold).
-- [ ] Tests: one test per fixture asserting the hop count and the from_ip of each hop, plus one
-      test per timeline Finding code.
+    4. anything else is recorded as the parse error `received_date_unparsed` on the hop.
+  - Convert every timezone-aware timestamp to UTC; `timestamp_raw` keeps the original date text,
+    including its offset. A date with no zone stays naive and gets the parse error
+    `received_date_no_zone`.
+  - Recompute `delay_s` from parsed timestamps; `None` when either timestamp is missing or naive.
+    Do not use mail-parser's `delay`, which is 0 when a timestamp is missing.
+- [x] Tests: one test per fixture asserting the hop count and the from_ip of each hop.
+- **Status: complete (2026-11-27).** `uv run pytest`: 87 passed (also under `unshare -rn`).
+  Corpus run over spamassassin, nazario, and phishing_pot: 0 exceptions; hop count equals
+  Received header count; unparsed hop dates fell from mail-parser's 607 to 361, all in
+  spamassassin (spamware forms such as `Aug, 31 2002 5:21:52 PM +0400`), and 46 spamassassin
+  dates have no zone.
 - **Exit criteria:** `uv run pytest` passes.
 
 ## Phase 3: Authentication results (recorded only, no verification)
@@ -272,8 +282,8 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/hops.py`, `src/mailh
       `X-Forefront-Antispam-Report` SCL/SFV/CIP fields) from decode-spam-headers, with the MIT
       attribution in the file header.
 - [ ] Tests: one targeted assertion per Finding code, and an IOC dedup test.
-- **Exit criteria:** `uv run pytest` passes; `spoofed.eml` produces `from_domain_mismatch`,
-  `dmarc_fail`, and `timestamp_reversal`.
+- **Exit criteria:** `uv run pytest` passes; `spoofed.eml` produces `from_domain_mismatch` and
+  `dmarc_fail`.
 
 ## Phase 5: Output and CLI
 Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/cli.py`.
@@ -287,7 +297,7 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/cli.py`.
 - [ ] `output/csv_out.py`: one row per hop, with columns
       `source,message_id,hop_index,timestamp_utc,delay_s,from_helo,from_rdns,from_ip,by_host,with,tls,id,for,flags`.
       `--csv-iocs PATH` writes an IOC CSV.
-- [ ] CLI: `mailhdr [-f text|json|jsonl|csv] [--csv-iocs PATH] [--max-hop-delay S] [-o OUT] FILE...|-`.
+- [ ] CLI: `mailhdr [-f text|json|jsonl|csv] [--csv-iocs PATH] [-o OUT] FILE...|-`.
       Exit codes:
   - 0: no high-severity Findings,
   - 1: at least one high-severity Finding,

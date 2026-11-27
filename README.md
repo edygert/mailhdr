@@ -5,8 +5,9 @@ Received-chain hop timeline, the SPF/DKIM/DMARC results recorded in the headers 
 re-verified), spoofing and anomaly checks, and extracted IOCs, as text, JSON, or CSV. It makes no
 DNS, HTTP, or socket connections.
 
-Status: under development. Phases 0 and 1 of `PLAN.md` are complete (evaluation, data model,
-`.eml`/mbox loader, CLI skeleton). Analysis and output are not yet implemented.
+Status: under development. Phases 0 to 2 of `PLAN.md` are complete (evaluation, data model,
+`.eml`/mbox loader, CLI skeleton, Received-header hop parsing). Authentication results, anomaly
+checks, IOC extraction, and output are not yet implemented.
 
 ## License
 

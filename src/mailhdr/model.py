@@ -43,7 +43,13 @@ class IpClass(StrEnum):
 
 @dataclass
 class Hop:
-    """One Received header, in origin-first order (``index`` 1 is the oldest hop)."""
+    """One Received header, in origin-first order (``index`` 1 is the oldest hop).
+
+    ``timestamp`` is in UTC when the header date carries a zone, and naive when it does not (for
+    example ``MM/DD/YYYY HH:MM:SS``). ``timestamp_raw`` keeps the original date text, including
+    its offset. ``delay_s`` is None when either this hop's or the previous hop's timestamp is
+    missing or naive.
+    """
 
     index: int
     raw: str

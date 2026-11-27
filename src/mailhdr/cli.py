@@ -35,13 +35,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", metavar="OUT", help="write output to OUT instead of stdout")
     p.add_argument("--csv-iocs", metavar="PATH", help="also write an IOC CSV to PATH")
     p.add_argument(
-        "--max-hop-delay",
-        type=float,
-        default=3600.0,
-        metavar="S",
-        help="hop delay in seconds above which hop_delay_exceeded is reported (default 3600)",
-    )
-    p.add_argument(
         "--mbox-split",
         choices=[m.value for m in MboxSplit],
         default=MboxSplit.STRICT.value,

@@ -3,6 +3,8 @@ name = "mailhdr"
 version = "0.1.0"
 description = "Offline email header analyzer: Received-chain timeline, recorded SPF/DKIM/DMARC, spoofing checks, IOC extraction"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Evan H. Dygert", email = "evand@dygertconsulting.com" }
 ]

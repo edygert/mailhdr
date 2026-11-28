@@ -76,14 +76,14 @@ code or tables are ported from it.
 - Corpus root: `$MAILHDR_CORPUS_DIR` (default `~/mail-corpora/`, outside the repo). Each corpus goes
   in its own subdirectory. The data is untrusted (PII, live malware, phishing URLs). It is read only
   through the parser, invoked with `python -I`, and never opened in a mail client or browser.
-- Recommended corpora. Sizes come from the server directory listings and the GitHub API, as
-  checked on 2026-11-27:
+- Recommended corpora: the table below. Sizes come from the server directory listings and the
+  GitHub API, as checked on 2026-11-27.
 
-  | Subdir | Files to fetch | Download size | License | Purpose |
-  |---|---|---|---|---|
-  | `spamassassin/` | 5 `20030228_*.tar.bz2` archives from spamassassin.apache.org/old/publiccorpus | 6.6 MB compressed (bzip2); uncompressed size not measured | Apache SpamAssassin corpus terms | Legacy (2002–2003) MTA Received formats |
-  | `nazario/` | `phishing-2024` (15M), `phishing-2025` (18M), `20051114.mbox` (3.9M) from monkey.org/~jose/phishing | 36.9 MB | CC BY 4.0 | mbox loader; modern phishing auth headers; address headers |
-  | `phishing_pot/` | the 500 most recent `.eml` files from `email/`, via the GitHub tree API or a sparse checkout | 61.3 MB, estimated from the 122,529-byte mean file size. The full set is 12,864 files and 1,576,217,980 bytes. | CC BY-NC 4.0 | Modern Authentication-Results, ARC, and O365 headers |
+| Subdir | Files to fetch | Download size | License | Purpose |
+|---|---|---|---|---|
+| `spamassassin/` | 5 `20030228_*.tar.bz2` archives from spamassassin.apache.org/old/publiccorpus | 6.6 MB compressed (bzip2); uncompressed size not measured | Apache SpamAssassin corpus terms | Legacy (2002–2003) MTA Received formats |
+| `nazario/` | `phishing-2024` (15M), `phishing-2025` (18M), `20051114.mbox` (3.9M) from monkey.org/~jose/phishing | 36.9 MB | CC BY 4.0 | mbox loader; modern phishing auth headers; address headers |
+| `phishing_pot/` | the 500 most recent `.eml` files from `email/`, via the GitHub tree API or a sparse checkout | 61.3 MB, estimated from the 122,529-byte mean file size. The full set is 12,864 files and 1,576,217,980 bytes. | CC BY-NC 4.0 | Modern Authentication-Results, ARC, and O365 headers |
 
 - Excluded:
   - TREC 2007: the download URL returns HTTP 404, and a usage agreement is required.
@@ -389,10 +389,11 @@ Results (2026-11-27):
 6. `uv tool install .` installed `mailhdr==0.1.0` and `mail-parser==4.12.0` and the executable
    `~/.local/bin/mailhdr`; `mailhdr --help` prints the usage, and `mailhdr --version` prints
    `mailhdr 0.1.0`.
-7. 3 passed, 0 unhandled exceptions. Measured counts equal the Phase 0 mail-parser counts:
+7. 3 passed, 0 unhandled exceptions. Measured counts equal the Phase 0 mail-parser counts (table
+   below).
 
-   | Corpus | Messages | Received headers | Parsed hops | Parse rate | Baseline |
-   |---|---|---|---|---|---|
-   | spamassassin | 6,047 | 32,588 | 32,577 | 0.9997 | 0.9997 |
-   | nazario | 1,322 | 3,947 | 3,945 | 0.9995 | 0.9995 |
-   | phishing_pot | 500 | 2,117 | 2,117 | 1.0000 | 1.0000 |
+| Corpus | Messages | Received headers | Parsed hops | Parse rate | Baseline |
+|---|---|---|---|---|---|
+| spamassassin | 6,047 | 32,588 | 32,577 | 0.9997 | 0.9997 |
+| nazario | 1,322 | 3,947 | 3,945 | 0.9995 | 0.9995 |
+| phishing_pot | 500 | 2,117 | 2,117 | 1.0000 | 1.0000 |

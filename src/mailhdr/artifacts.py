@@ -16,7 +16,8 @@ Artifact types
   taken from ``Message-ID``, ``In-Reply-To``, ``References``, ``Content-ID``, and
   ``Resent-Message-ID``, whose values are message identifiers, not mailboxes.
 - ``url``: ``http``, ``https``, and ``ftp`` URLs. Trailing ``.,;:!?`` characters and an
-  unbalanced trailing ``)`` or ``>`` are removed.
+  unbalanced trailing ``)`` or ``>`` are removed. ``query_params`` holds the fields of the
+  query component, as written and percent-decoded (see ``url_query_params``).
 - ``hostname``: taken from structured positions only: the Received ``from`` HELO and rDNS names
   and the ``by`` host, the domain of each email address, the host of each URL, the right side of
   each message identifier, each DKIM-Signature ``d=``, and each recorded ``recorded_by`` host.
@@ -44,11 +45,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator
 from ipaddress import IPv4Network, IPv6Address, IPv6Network, ip_address
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from mailhdr._tokens import unfold
 from mailhdr.auth import decode_encoded_words
-from mailhdr.model import AuthResult, DkimSig, Hop, IPAddress, Artifact, IpClass
+from mailhdr.model import AuthResult, DkimSig, Hop, IPAddress, Artifact, IpClass, QueryParam
 
 IP = "ip"
 EMAIL = "email"
@@ -221,6 +222,33 @@ def find_urls(text: str) -> Iterator[str]:
             yield url
 
 
+def _percent_decode(text: str) -> str:
+    return unquote(text, encoding="utf-8", errors="surrogateescape")
+
+
+def url_query_params(url: str) -> list[QueryParam]:
+    """The ``&``-separated fields of the query component of ``url``: the text after the first
+    ``?`` and before the first ``#`` (RFC 3986 section 3); a ``?`` after the first ``#`` is part
+    of the fragment. Empty fields (``a=1&&b=2``, a trailing ``&``) contain no name or value and
+    are not listed. ``;`` is not treated as a separator, because RFC 3986 does not define 1
+    within the query."""
+    _, sep, query = url.partition("#")[0].partition("?")
+    if not sep:
+        return []
+    params = []
+    for field in query.split("&"):
+        if not field:
+            continue
+        name, eq, value = field.partition("=")
+        params.append(QueryParam(
+            name=name,
+            value=value if eq else None,
+            name_decoded=_percent_decode(name),
+            value_decoded=_percent_decode(value) if eq else None,
+        ))
+    return params
+
+
 def url_host(url: str) -> str | None:
     try:
         return urlsplit(url).hostname
@@ -265,7 +293,8 @@ class _Collector:
             seen.free_text = seen.free_text and free_text
             return
         artifact = Artifact(type=type_, value=value, source_header=source, ip_class=ip_class,
-                            free_text=free_text)
+                            free_text=free_text,
+                            query_params=url_query_params(value) if type_ == URL else None)
         self._seen[key] = artifact
         self.artifacts.append(artifact)
 

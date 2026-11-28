@@ -15,6 +15,7 @@ from mailhdr.artifacts import (
     find_emails,
     find_ips,
     find_urls,
+    url_query_params,
 )
 from mailhdr.loader import iter_parsed
 from mailhdr.model import IpClass
@@ -75,6 +76,30 @@ def test_find_urls_trims_trailing_punctuation():
         "http://example.org/a_(b)",
         "ftp://f.example.net",
     ]
+
+
+def test_url_query_params_as_written_and_percent_decoded():
+    url = ("https://t.example.com/r?u=https%3A%2F%2Fevil.example.net%2Fp%3Fx%3D1&q=a+b"
+           "&flag&empty=&&u=2&n%C3%A9=%E9#frag?no=1")
+    assert [(p.name, p.value, p.name_decoded, p.value_decoded)
+            for p in url_query_params(url)] == [
+        ("u", "https%3A%2F%2Fevil.example.net%2Fp%3Fx%3D1", "u", "https://evil.example.net/p?x=1"),
+        ("q", "a+b", "q", "a+b"),  # "+" is not a space under RFC 3986
+        ("flag", None, "flag", None),
+        ("empty", "", "empty", ""),
+        ("u", "2", "u", "2"),  # repeated name kept, in URL order
+        ("n%C3%A9", "%E9", "né", "\udce9"),  # 0xE9 alone is not UTF-8: surrogateescape
+    ]
+    assert url_query_params("https://example.com/p") == []
+    assert url_query_params("https://example.com/p?") == []
+    assert url_query_params("https://example.com/p#a?b=1") == []  # "?" inside the fragment
+
+
+def test_url_artifact_carries_query_params_other_types_none():
+    artifacts = extract_artifacts([("List-Unsubscribe", "<https://u.example.com/x?id=7&t=a%20b>")])
+    [url] = [a for a in artifacts if a.type == URL]
+    assert [(p.name, p.value_decoded) for p in url.query_params] == [("id", "7"), ("t", "a b")]
+    assert all(a.query_params is None for a in artifacts if a.type != URL)
 
 
 def test_dedup_per_message_keeps_first_source_and_client_header_first():

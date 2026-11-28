@@ -165,7 +165,8 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
   - `Report(source, message_id, hops, auth, dkim, addresses, artifacts, headers_raw)` (`Address` and
     `Report.addresses` are added in Phase 4; Phase 10 replaces `message_id` with `message_ids` and
     adds `mbox_from_line` and `mbox_offset`, and adds fields to `Hop`, `AuthResult`, `DkimSig`,
-    and `Artifact`; `src/mailhdr/model.py` and `README.md` list the current fields)
+    and `Artifact`; Phase 12 adds `Artifact.query_params`; `src/mailhdr/model.py` and
+    `README.md` list the current fields)
 - [x] `loader.py`: `iter_messages(path) -> Iterator[(source_id, bytes)]`.
   - Read files as bytes.
   - A file whose first line starts with `From ` is split by a custom mbox splitter, not
@@ -519,4 +520,18 @@ Read first: `PLAN.md`, `src/mailhdr/output/text.py`, `README.md` ("Text report")
 - **Status: complete (2026-11-28).** `uv run pytest`: 199 passed, 4 skipped (also under
   `unshare -rn`); corpus tests 4 passed. The text output of the 4 corpora (7,923 reports) has 0
   lines over 100 columns and 0 ESC bytes.
+- **Exit criteria:** `uv run pytest` passes.
+
+## Phase 12: URL query parameters; pip install
+Read first: `src/mailhdr/artifacts.py` (`url_query_params`), `README.md` (JSON Lines fields).
+- [x] `Artifact.query_params`: for a `url` artifact, 1 `QueryParam(name, value, name_decoded,
+      value_decoded)` per `&`-separated field of the RFC 3986 query component, in URL order,
+      with repeated names kept; `value` is None for a field with no `=`. Decoding is RFC 3986
+      percent-decoding as UTF-8 with `surrogateescape`; `+` is not decoded to a space. A `?`
+      after the first `#` is part of the fragment. None for other artifact types. JSON Lines
+      only; the text report is unchanged.
+- [x] README: install with pip from the GitHub URL or a local checkout.
+- **Status: complete (2026-11-28).** `uv run pytest`: 201 passed, 4 skipped. The text report of
+  the 8 `tests/fixtures/*.eml` files is byte-identical before and after the change. `pip install`
+  of the checkout into a new Python 3.12 venv installs a working `mailhdr` command.
 - **Exit criteria:** `uv run pytest` passes.

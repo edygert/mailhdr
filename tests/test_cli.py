@@ -92,7 +92,8 @@ def test_jsonl_gmail(capsys):
     assert obj["hops"][1]["delay_s"] == 2.0
     assert obj["dkim"][0]["signed_at"] == "2025-11-10T16:15:40+00:00"
     assert {"type": "ip", "value": "192.0.2.10", "source_header": "Received",
-            "ip_class": "documentation", "free_text": False} in obj["artifacts"]
+            "ip_class": "documentation", "free_text": False,
+            "query_params": None} in obj["artifacts"]
     assert obj["message_ids"] == ["<CAF1a2b3c4d5e6f@mail.example.org>"]
     assert (obj["mbox_from_line"], obj["mbox_offset"]) == (None, None)
     assert [h["tls"] for h in obj["hops"]] == [True, True, None]

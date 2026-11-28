@@ -8,7 +8,7 @@ by the header they came from), the DKIM signatures, and the artifacts (grouped b
 of items (authentication properties, the HELO/rDNS/IP of a hop) wraps between items. A single
 value that does not fit is truncated and ends in ``...(+N chars)``, N being the number of
 characters omitted (``truncate``); an artifact value is truncated at 48 columns. The JSON Lines
-output keeps every value in full.
+output keeps every value in full, and it alone holds a URL artifact's ``query_params``.
 
 Notation: ``-`` is a value that is absent or unknown. Flags are written in capitals
 (``LENIENT``, ``AMBIGUOUS``, ``FREE TEXT``, ``CONTRADICTORY``), and each hop parse error is a

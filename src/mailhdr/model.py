@@ -154,9 +154,32 @@ class Address:
 
 
 @dataclass
+class QueryParam:
+    """1 ``&``-separated field of a URL query component (RFC 3986 section 3.4), in URL order.
+
+    ``name`` and ``value`` are as written: ``name`` is the text before the first ``=``, and
+    ``value`` the text after it, or None when the field contains no ``=`` (``?flag``), which is
+    distinct from an empty value (``?flag=``). ``name_decoded`` and ``value_decoded`` have each
+    ``%XX`` sequence percent-decoded as UTF-8 (RFC 3986 section 2.1); a byte sequence that is not
+    UTF-8 is decoded with ``surrogateescape``. ``+`` is left as written, because RFC 3986 gives
+    it no meaning; only HTML form encoding (application/x-www-form-urlencoded) defines it as a
+    space, and the URL does not state which encoding it uses.
+    """
+
+    name: str
+    value: str | None
+    name_decoded: str
+    value_decoded: str | None
+
+
+@dataclass
 class Artifact:
     """One value extracted from the headers: an IP address, email address, hostname, URL, or
     mailer string. ``ip_class`` is set only for ``type == "ip"``.
+
+    ``query_params`` is set only for ``type == "url"``: the fields of the URL's query component
+    in URL order, including repeated names; an empty list when the URL has no query component
+    or an empty one. It is None for other types.
 
     ``free_text`` is True for an ``ip`` that was found only by pattern in header text, where a
     dotted quad can also be a version number or an identifier (``Version 4.2.0.58``); it is
@@ -170,6 +193,7 @@ class Artifact:
     source_header: str
     ip_class: IpClass | None = None
     free_text: bool = False
+    query_params: list[QueryParam] | None = None
 
 
 @dataclass

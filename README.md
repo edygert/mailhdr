@@ -8,7 +8,8 @@ For each message it outputs:
 - the parsed DKIM-Signature tags,
 - the parsed address headers,
 - the IP addresses, email addresses, hostnames, URLs, and mailer strings found in the headers
-  (artifacts; an artifact is a value the headers contain, with no judgment about the message).
+  (artifacts; an artifact is a value the headers contain, with no judgment about the message),
+  with the query parameters of each URL in the JSON Lines output.
 
 Output is a terminal text report or JSON Lines. Version: 0.1.0.
 
@@ -42,7 +43,7 @@ Output is a terminal text report or JSON Lines. Version: 0.1.0.
 
 ## Install
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.12 or later.
+Requires Python 3.12 or later, and [uv](https://docs.astral.sh/uv/) or pip.
 
 To install the `mailhdr` command from GitHub without cloning the repository:
 
@@ -75,6 +76,15 @@ uv tool install .      # installs the mailhdr command from this checkout
 ```
 
 To run from the checkout without installing it, use `uv run mailhdr ...`.
+
+pip also installs it, into the active Python 3.12 or later environment (mailhdr is not
+published on PyPI, so the source is the GitHub URL or a local checkout):
+
+```sh
+pip install git+https://github.com/edygert/mailhdr        # or ...mailhdr@<ref>
+pip install .                                              # from a local checkout
+pip install --force-reinstall git+https://github.com/edygert/mailhdr   # update to the latest commit
+```
 
 ## Usage
 
@@ -142,7 +152,9 @@ order:
    `From` is in `h=` (`-` when `h=` is absent or ambiguous), and `h=`, followed by a `!` line for
    `LENIENT` and for each ambiguous tag;
 6. `ARTIFACTS`: grouped by type (ip, email, hostname, url, mailer), with the IP class for `ip`,
-   the header of the first occurrence, and `FREE TEXT` on an IP found only in free text.
+   the header of the first occurrence, and `FREE TEXT` on an IP found only in free text. A URL
+   is shown as written; its parsed query parameters are in the JSON Lines output only
+   (`artifacts[].query_params`).
 
 An absent or unknown value is shown as `-`. Flags are in capitals: `LENIENT`, `AMBIGUOUS`,
 `FREE TEXT`, `CONTRADICTORY`. A timestamp with no offset is shown with the suffix ` (no zone)`.
@@ -233,7 +245,7 @@ wall-clock time written in the header, with no offset. IP addresses are strings.
 | `auth` | 1 object per recorded result: `source_header method result raw recorded_by method_version reason properties duplicate_properties arc_instance lenient header_index verified` |
 | `dkim` | 1 object per DKIM-Signature header: `raw tags duplicate_tags lenient version algorithm canonicalization domain selector signed_at expires_at signed_headers body_hash from_signed header_index verified` |
 | `addresses` | 1 object per mailbox in From, Sender, Reply-To, To, Cc, Bcc, the `Resent-*` address headers, and Return-Path: `header raw display_name address local_part domain lenient` |
-| `artifacts` | 1 object per `(type, value)` pair: `type value source_header ip_class free_text` |
+| `artifacts` | 1 object per `(type, value)` pair: `type value source_header ip_class free_text query_params` |
 | `headers_raw` | Every header as a 2-element array `[name, raw value]`, in file order |
 
 `hops[].parse_errors` codes:
@@ -299,6 +311,16 @@ Other field values:
   number or an identifier; `false` when at least 1 occurrence is in a position that states an
   IP address (a hop's `from_ip`, an address literal `[...]`, a client-address header such as
   `X-Originating-IP`, or a `client-ip=`, `smtp.remote-ip=`, or `smtp.client-ip=` value).
+- `artifacts[].query_params` (for `url` only; `null` for other types): 1 object per
+  `&`-separated field of the query component (the text after the first `?` and before the
+  first `#`; a `?` inside the fragment does not start a query), in URL order, including repeated names: `name value name_decoded
+  value_decoded`. `name` and `value` are as written; `value` is `null` when the field has no
+  `=` (`?flag`), and `""` for `?flag=`. The `_decoded` fields have each `%XX` sequence decoded
+  as UTF-8 (RFC 3986 section 2.1; a byte sequence that is not UTF-8 is held as the surrogates
+  described below). `+` is not decoded to a space, because RFC 3986 gives it no meaning and the
+  URL does not state whether it uses HTML form encoding. Empty fields (`a=1&&b=2`) are not
+  listed, and `;` is not a separator. An empty list means the URL has no query component or
+  an empty one. The text report does not show query parameters.
 - `artifacts[]` deduplication: an email address compares its domain case-insensitively and its local
   part exactly (RFC 5321 section 2.4); a hostname compares case-insensitively. Each value is
   reported as written at its first occurrence.

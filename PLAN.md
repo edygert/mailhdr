@@ -22,7 +22,8 @@ User requirements:
   heuristic judgments (such as hop trust or registrable-domain guessing). Determining anomalies
   from the saved fields is left to a separate program. The removed "spoofing and anomaly checks"
   requirement is replaced by the address-field parsing above.
-- Outputs: terminal report, JSON, CSV.
+- Outputs: terminal report and JSON Lines. (Scope change, 2026-11-27, Phase 5: CSV output and
+  the JSON array format were removed.)
 - **Offline only.** No DNS, HTTP, or socket traffic. No enrichment.
 - No trust-boundary config, and no hop trust judgment.
 - Packaged with `uv init --package`.
@@ -60,7 +61,7 @@ Dependencies are pinned to the latest stable release on PyPI as checked on 2026-
   - no From-clause split into HELO / rDNS / IP,
   - no Authentication-Results / DKIM tag parsing,
   - no IOC list,
-  - no CSV output.
+  - no CSV output (not filled: CSV output was removed from scope in Phase 5).
 - Constraint: the decoded header view applies NFC normalization with `errors="ignore"`, which can
   drop bytes. Evidence fields must use the `_raw` / `raw` values.
 
@@ -111,7 +112,7 @@ src/mailhdr/
   __init__.py  cli.py  loader.py  model.py
   hops.py                  # adapter: mail-parser receiveds -> Hop; From-clause split; TLS flag; UTC dates
   auth.py  addresses.py  iocs.py  analyze.py  _tokens.py
-  output/text.py  output/json_out.py  output/csv_out.py
+  output/__init__.py  output/text.py  output/json_out.py
 tests/fixtures/*.eml  tests/fixtures/sample.mbox  tests/test_*.py
 ```
 
@@ -329,21 +330,39 @@ data fields; a separate program determines anomalies. Vendor anti-spam header de
 
 ## Phase 5: Output and CLI
 Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/cli.py`.
-- [ ] `output/text.py`:
-  - hop table (UTC time, delay, from_ip, from_rdns, by_host, proto, TLS),
-  - auth block,
+
+Scope change (2026-11-27, during this phase): the CSV writer (`output/csv_out.py`, the 14-column
+hop CSV, and `--csv-iocs PATH`) and the JSON array format (`-f json`) were implemented, then
+removed at the user's request. The output formats are `text` (default) and `jsonl`.
+- [x] `output/text.py`:
+  - hop table (UTC time, delay, from_ip, from_rdns, by_host, proto, TLS), followed by each hop's
+    parse errors and, for a missing or naive timestamp, the date text,
+  - auth block (header, recorded_by, method, result, reason and properties), and a DKIM
+    signature block (`d= s= a= t= x=`, From signed, `h=`),
   - address block (header, display name, address, `lenient`),
-  - IOC list.
-- [ ] `output/json_out.py`: `dataclasses.asdict` with a serializer for datetimes (ISO 8601) and IPs.
-      Write a JSON array for multiple messages; `--jsonl` writes 1 object per line.
-- [ ] `output/csv_out.py`: one row per hop, with columns
-      `source,message_id,hop_index,timestamp_utc,delay_s,from_helo,from_rdns,from_ip,by_host,with,tls,id,for,parse_errors`.
-      `--csv-iocs PATH` writes an IOC CSV.
-- [ ] CLI: `mailhdr [-f text|json|jsonl|csv] [--csv-iocs PATH] [-o OUT] FILE...|-`.
-      Exit codes (the high-severity exit code 1 was removed with the anomaly scope change):
+  - IOC list (type, value, IP class, first source header).
+  - Added during implementation: header values are untrusted, so `sanitize()` escapes Unicode
+    categories Cc, Cf, Cs, Co, Zl, and Zp (ESC, CR, LF, bidirectional overrides, zero-width
+    characters) as `\xnn` / `\unnnn` before printing.
+- [x] `output/json_out.py`: `dataclasses.asdict` with a serializer for datetimes (ISO 8601) and IPs;
+      `-f jsonl` writes 1 compact object per message per line, ASCII-only (`ensure_ascii=True`).
+- [x] `output/__init__.py` (added during implementation): `compat32` decodes every header byte
+      0x80..0xFF as a lone surrogate U+DC80..U+DCFF, including the bytes of valid UTF-8, and a
+      lone surrogate cannot be written as UTF-8. Text output decodes valid UTF-8 sequences and
+      writes each invalid byte as `\xnn`; JSON Lines keeps the surrogate as the escape `\udcnn`,
+      from which a consumer recovers the byte with `encode("utf-8", "surrogateescape")`. The
+      3 corpora contain no such byte; the case is covered by a synthetic test.
+- [x] CLI: `mailhdr [-f text|jsonl] [-o OUT] [--mbox-split strict|stdlib] FILE...|-`.
+      Writers stream 1 report at a time. An unreadable input is reported on stderr and the
+      remaining inputs are processed. Exit codes (the high-severity exit code 1 was removed with
+      the anomaly scope change):
   - 0: every input was read,
-  - 2: input or usage error.
-- [ ] Tests: CLI tests for each format against `gmail.eml` and `sample.mbox`.
+  - 2: input, usage, or output error (including a closed stdout pipe).
+- [x] Tests: CLI tests for each format against `gmail.eml`, `sample.mbox`, `spoofed.eml`, and
+      stdin; output tests for sanitization, undecodable bytes, and time/delay formatting.
+- **Status: complete (2026-11-27).** `uv run pytest`: 139 passed. Both formats over the 3 corpora
+  (6,047 + 1,322 + 500 messages): exit code 0, empty stderr, every jsonl line valid JSON, no ESC
+  byte in the text output.
 - **Exit criteria:** `uv run pytest` passes.
 
 ## Phase 6: Documentation and end-to-end verification
@@ -366,12 +385,12 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
 1. `uv run pytest`: all tests pass.
 2. `uv run mailhdr tests/fixtures/spoofed.eml`: the Return-Path, From, Reply-To, and To addresses
    and the recorded `dmarc=fail` result appear, and the exit code is 0.
-3. `uv run mailhdr -f json tests/fixtures/gmail.eml | python3 -m json.tool`: the JSON is valid.
+3. `uv run mailhdr -f jsonl tests/fixtures/gmail.eml | uv run python -m json.tool`: the JSON is
+   valid.
 4. `uv run mailhdr tests/fixtures/sample.mbox -f jsonl`: 1 line per message, with `path#N` sources.
-5. `uv run mailhdr -f csv tests/fixtures/*.eml > hops.csv`: every row has 14 columns.
-6. `unshare -rn uv run --offline pytest`: passes with no network namespace.
-7. `uv tool install .` then `mailhdr --help`.
-8. `MAILHDR_CORPUS_DIR=~/mail-corpora uv run pytest -m corpus`:
+5. `unshare -rn uv run --offline pytest`: passes with no network namespace.
+6. `uv tool install .` then `mailhdr --help`.
+7. `MAILHDR_CORPUS_DIR=~/mail-corpora uv run pytest -m corpus`:
    - 0 unhandled exceptions across all corpora,
    - the Received parse rate for each corpus is at least the mail-parser baseline recorded in
      `docs/evaluation.md`.

@@ -1,23 +1,37 @@
 """Command-line entry point (``mailhdr``).
 
-Exit codes: 0 = every input was read, 2 = input or usage error (argparse also exits with 2 on
-usage errors).
+Output formats: ``text`` (terminal report, the default) and ``jsonl`` (1 JSON object per
+message, 1 object per line).
+
+Exit codes: 0 = every input was read, 2 = input, usage, or output error (argparse also exits with
+2 on usage errors). An input that cannot be read is reported on stderr and the remaining inputs
+are still processed; the exit code is then 2.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from typing import TextIO
 
 from mailhdr import __version__
+from mailhdr.analyze import analyze
 from mailhdr.loader import LoaderError, MboxSplit, iter_parsed
+from mailhdr.model import Report
+from mailhdr.output.json_out import write_jsonl
+from mailhdr.output.text import write_text
 
 EXIT_OK = 0
 EXIT_ERROR = 2
 
-FORMATS = ("text", "json", "jsonl", "csv")
+WRITERS: dict[str, Callable[[Iterable[Report], TextIO], None]] = {
+    "text": write_text,
+    "jsonl": write_jsonl,
+}
+FORMATS = tuple(WRITERS)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,9 +44,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument("files", nargs="+", metavar="FILE", help="input file, or - for stdin")
-    p.add_argument("-f", "--format", choices=FORMATS, default="text", help="output format")
+    p.add_argument(
+        "-f",
+        "--format",
+        choices=FORMATS,
+        default="text",
+        help="text: terminal report; jsonl: 1 JSON object per message per line (default text)",
+    )
     p.add_argument("-o", "--output", metavar="OUT", help="write output to OUT instead of stdout")
-    p.add_argument("--csv-iocs", metavar="PATH", help="also write an IOC CSV to PATH")
     p.add_argument(
         "--mbox-split",
         choices=[m.value for m in MboxSplit],
@@ -46,6 +65,24 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+class _Run:
+    """Yields 1 ``Report`` per input message and records unreadable inputs in ``status``."""
+
+    def __init__(self, files: Sequence[str], mbox_split: str) -> None:
+        self.files = files
+        self.mbox_split = mbox_split
+        self.status = EXIT_OK
+
+    def reports(self) -> Iterator[Report]:
+        for path in self.files:
+            try:
+                for source_id, _raw, parsed in iter_parsed(path, self.mbox_split):
+                    yield analyze(source_id, parsed)
+            except LoaderError as exc:
+                print(f"mailhdr: {exc}", file=sys.stderr)
+                self.status = EXIT_ERROR
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     logging.getLogger("mailparser").setLevel(logging.ERROR)
     args = build_parser().parse_args(argv)
@@ -53,26 +90,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("mailhdr: stdin (-) may be given only once", file=sys.stderr)
         return EXIT_ERROR
 
-    out = sys.stdout
-    status = EXIT_OK
+    out: TextIO = sys.stdout
     try:
         if args.output:
             out = open(args.output, "w", encoding="utf-8", newline="")
-        for path in args.files:
-            try:
-                for source_id, _raw, parsed in iter_parsed(path, args.mbox_split):
-                    # Phase 1 skeleton: analysis and formatters are added in later phases.
-                    print(f"{source_id}\t{parsed.message_id or ''}", file=out)
-            except LoaderError as exc:
-                print(f"mailhdr: {exc}", file=sys.stderr)
-                status = EXIT_ERROR
+        run = _Run(args.files, args.mbox_split)
+        WRITERS[args.format](run.reports(), out)
+        out.flush()
+        return run.status
+    except BrokenPipeError:
+        # The reader of stdout exited (for example `mailhdr x.mbox | head`). Point stdout at
+        # /dev/null so that the interpreter's flush at exit does not raise again.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return EXIT_ERROR
     except OSError as exc:
-        print(f"mailhdr: {args.output}: {exc.strerror or exc}", file=sys.stderr)
+        print(f"mailhdr: {args.output or '<stdout>'}: {exc.strerror or exc}", file=sys.stderr)
         return EXIT_ERROR
     finally:
         if out is not sys.stdout:
             out.close()
-    return status
 
 
 if __name__ == "__main__":

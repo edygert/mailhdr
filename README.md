@@ -2,15 +2,15 @@
 
 Offline email header analyzer for forensic review of `.eml` and mbox files. It reports the
 Received-chain hops, the SPF/DKIM/DMARC results recorded in the headers (not re-verified), the
-parsed address headers, and extracted IOCs, as text, JSON, or CSV. It makes no DNS, HTTP, or
-socket connections. It parses and saves header data only and determines no anomalies; that is
-left to the program that reads its output.
+parsed address headers, and extracted IOCs, as a terminal text report or JSON Lines. It makes no
+DNS, HTTP, or socket connections. It parses and saves header data only and determines no
+anomalies; that is left to the program that reads its output.
 
-Status: under development. Phases 0 to 4 of `PLAN.md` are complete (evaluation, data model,
-`.eml`/mbox loader, CLI skeleton, Received-header hop parsing, parsing of the recorded
+Status: under development. Phases 0 to 5 of `PLAN.md` are complete (evaluation, data model,
+`.eml`/mbox loader, Received-header hop parsing, parsing of the recorded
 Authentication-Results, ARC, Received-SPF, and DKIM-Signature headers, address-header parsing,
-and IOC extraction). The text, JSON, and CSV output writers are not yet implemented, so the CLI
-does not yet print the parsed data.
+IOC extraction, and the text and JSON Lines output formats). Phase 6 (install and usage
+documentation, corpus tests, end-to-end verification) remains.
 
 ## License
 

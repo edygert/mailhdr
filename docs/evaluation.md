@@ -166,6 +166,23 @@ IP classes (global / private / loopback / link-local / reserved): spamassassin
 14,598 / 1,733 / 5,049 / 11 / 8; nazario 2,245 / 718 / 471 / 29 / 99; phishing_pot
 2,027 / 502 / 544 / 0 / 42. 0 documentation-range addresses occur in the corpora.
 
+### Output formats (Phase 5, `mailhdr.output`)
+
+`uv run mailhdr -f text` and `uv run mailhdr -f jsonl` over the 7,869 corpus messages
+(corpus `LICENSE`/`LICENSE.txt` files, the spamassassin `.tar.bz2` archives, and the
+spamassassin `cmds` files excluded):
+
+| Corpus | Messages | Exit code | stderr lines | Valid jsonl lines | Text sections |
+|---|---|---|---|---|---|
+| spamassassin | 6,047 | 0 | 0 | 6,047 | 6,047 |
+| nazario | 1,322 | 0 | 0 | 1,322 | 1,322 |
+| phishing_pot | 500 | 0 | 0 | 500 | 500 |
+
+- 0 ESC (0x1B) bytes in the text output.
+- 0 `Report` objects contain a lone surrogate (a header byte 0x80..0xFF that `compat32` decodes
+  with `surrogateescape`), so the conversion of such bytes in `mailhdr.output` is exercised only
+  by the synthetic test in `tests/test_output.py`.
+
 The raw-only hops in SpamAssassin come from 3 causes:
 - headers wrapped in `[...]`,
 - `;` used as a clause separator,

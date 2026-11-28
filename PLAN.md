@@ -107,7 +107,7 @@ LICENSE                    # MIT
 README.md                  # summary, license, test data sources; install and usage added in Phase 6
 pyproject.toml             # deps: mail-parser (pinned in Phase 0); dev: pytest
 .python-version            # 3.12
-docs/evaluation.md         # Phase 0 results
+docs/evaluation.md         # Phase 0 results; corpus results of Phases 3 to 6
 src/mailhdr/
   __init__.py  cli.py  loader.py  model.py
   hops.py                  # adapter: mail-parser receiveds -> Hop; From-clause split; TLS flag; UTC dates
@@ -367,18 +367,26 @@ removed at the user's request. The output formats are `text` (default) and `json
 
 ## Phase 6: Documentation and end-to-end verification
 Read first: `PLAN.md`, `docs/evaluation.md`.
-- [ ] `README.md`: keep the existing license and test data sources sections, and update the status
+- [x] `README.md`: keep the existing license and test data sources sections, and update the status
       line. Add install (`uv tool install .`), usage examples, the statement that the tool is
       offline only, that recorded auth results are not verified, that the tool determines no
       anomalies (it saves parsed fields for another program), and the third-party attribution
       (mail-parser Apache-2.0). Update the sentence that says no corpus test exists yet.
-- [ ] `tests/test_corpus.py`: 1 `@pytest.mark.corpus` test per corpus, for `spamassassin/`,
+- [x] `tests/test_corpus.py`: 1 `@pytest.mark.corpus` test per corpus, for `spamassassin/`,
       `nazario/`, and `phishing_pot/`. Each test skips when its
       subdirectory is absent. Each test runs the full analysis over every message and asserts:
       0 unhandled exceptions, the message count recorded in `docs/evaluation.md` (6,047, 1,322,
       500), and a Received parse rate (parsed `Hop`s / Received headers, from `hops.py`) at or above
       the mail-parser baseline in `docs/evaluation.md` (0.9997, 0.9995, 1.0000).
-- [ ] Run the verification checks below and record the results in `PLAN.md`.
+  - Added during implementation: the measured rate is rounded to 4 decimal places before the
+    comparison, because the baselines are recorded to 4 places (spamassassin 32,577 / 32,588 =
+    0.99966 is recorded as 0.9997). Non-message files are excluded: the corpus `LICENSE` /
+    `LICENSE.txt` files, the spamassassin `.tar.bz2` archives, and the 5 spamassassin `cmds`
+    files.
+- [x] Run the verification checks below and record the results in `PLAN.md`.
+- **Status: complete (2026-11-27).** `uv run pytest`: 139 passed, 3 skipped (the corpus tests);
+  with `MAILHDR_CORPUS_DIR=~/mail-corpora`: 142 passed. Results of each check are recorded under
+  "Verification" below.
 - **Exit criteria:** every box in `PLAN.md` is checked.
 
 ## Verification (Phase 6, end to end)
@@ -394,3 +402,22 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
    - 0 unhandled exceptions across all corpora,
    - the Received parse rate for each corpus is at least the mail-parser baseline recorded in
      `docs/evaluation.md`.
+
+Results (2026-11-27):
+1. 139 passed, 3 skipped (the 3 corpus tests, because `MAILHDR_CORPUS_DIR` was unset).
+2. Exit code 0. The address block lists Return-Path `bounce@example.biz`, From
+   `alerts@example.biz` (display name `security@example.com`), Reply-To `collect@example.info`,
+   and To `victim@example.net`; the auth block lists `dmarc fail` recorded by `mx.example.net`.
+3. `json.tool` exit code 0.
+4. 8 lines, sources `tests/fixtures/sample.mbox#1` through `#8`.
+5. 139 passed, 3 skipped under `unshare -rn`.
+6. `uv tool install .` installed `mailhdr==0.1.0` and `mail-parser==4.12.0` and the executable
+   `~/.local/bin/mailhdr`; `mailhdr --help` prints the usage, and `mailhdr --version` prints
+   `mailhdr 0.1.0`.
+7. 3 passed, 0 unhandled exceptions. Measured counts equal the Phase 0 mail-parser counts:
+
+   | Corpus | Messages | Received headers | Parsed hops | Parse rate | Baseline |
+   |---|---|---|---|---|---|
+   | spamassassin | 6,047 | 32,588 | 32,577 | 0.9997 | 0.9997 |
+   | nazario | 1,322 | 3,947 | 3,945 | 0.9995 | 0.9995 |
+   | phishing_pot | 500 | 2,117 | 2,117 | 1.0000 | 1.0000 |

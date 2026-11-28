@@ -183,6 +183,22 @@ spamassassin `cmds` files excluded):
   with `surrogateescape`), so the conversion of such bytes in `mailhdr.output` is exercised only
   by the synthetic test in `tests/test_output.py`.
 
+### Corpus tests (Phase 6, `tests/test_corpus.py`)
+
+`MAILHDR_CORPUS_DIR=~/mail-corpora uv run pytest -m corpus`: 3 passed in 13.02 s, 0 unhandled
+exceptions. Parse rate = `Hop` objects without the `received_unparsed` parse error / `Received`
+headers. The `mailhdr` counts equal the mail-parser 4.12.0 counts in the corpus results table
+above:
+
+| Corpus | Messages | Received headers | Parsed hops | Parse rate | Baseline |
+|---|---|---|---|---|---|
+| spamassassin | 6,047 | 32,588 | 32,577 | 0.9997 | 0.9997 |
+| nazario | 1,322 | 3,947 | 3,945 | 0.9995 | 0.9995 |
+| phishing_pot | 500 | 2,117 | 2,117 | 1.0000 | 1.0000 |
+
+The test rounds the measured rate to 4 decimal places before comparing it with the baseline,
+because the baselines are recorded to 4 places (spamassassin 32,577 / 32,588 = 0.99966).
+
 The raw-only hops in SpamAssassin come from 3 causes:
 - headers wrapped in `[...]`,
 - `;` used as a clause separator,

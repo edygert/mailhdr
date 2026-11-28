@@ -21,7 +21,7 @@ Test conditions:
   - It attempted network access even with `-R`.
   - It needs 6 direct dependencies, which install 14 packages in total.
 
-  It remains a reference for vendor header knowledge (MIT).
+  No code or tables are ported from it.
 
 ## Tool facts (verified by installation)
 
@@ -129,6 +129,43 @@ Counts are headers in the corpus and `AuthResult` objects produced from them. Sp
 - **Methods seen:** `dkim`, `spf`, `dmarc`, `arc`, `auth`, `compauth`, and `dara` (Exchange
   Online, 8 results). 0 DKIM signatures omit `from` from `h=`.
 
+### Address fields and IOCs (Phase 4, `mailhdr.analyze`)
+
+Full parse (`analyze()`: hops, auth, `addresses.py`, `iocs.py`) over the 3 corpora: 7,869
+messages, 0 exceptions. The corpus `LICENSE`/`LICENSE.txt` files are excluded.
+
+Address objects (1 per mailbox in From, Sender, Reply-To, To, Cc, Bcc, `Resent-*`, Return-Path):
+
+| Corpus | Address objects | `lenient` | Null Return-Path (`<>`) | No mailbox (`address = None`) |
+|---|---|---|---|---|
+| spamassassin | 31,416 | 82 | 2 | 196 |
+| nazario | 4,875 | 45 | 1 | 119 |
+| phishing_pot | 2,325 | 165 | 93 | 7 |
+
+- **Strict-mode rejections:** before the lenient fallback was added, Python 3.12 strict
+  `getaddresses` returned no mailbox for 230 values that contain `@` (153 phishing_pot, 47
+  nazario, 30 spamassassin). Forms: an unquoted display name containing `@`
+  (`security@paypal.com <service@paypal.com>`, nazario), an unquoted `@` in the local part
+  (`bounces+41288604-6786-phishing@pot=hotmail.com@em1509...`, phishing_pot Return-Path), and
+  `;` as a list separator. The fallback (documented in `addresses.py`) reads 226 of the 230 and
+  marks the results `lenient`.
+- **Values still without a mailbox:** 322. 4 contain `@`: 2 spamassassin Sender values with a
+  numeric domain literal (`x@[1086695621] [ufa]`), and 2 nazario Reply-To values with text after
+  the angle-addr (`cPanel on monkey.org <reply-to@dalyph.com> jose@monkey.org`). The others are
+  empty values or contain no `@` (for example `undisclosed-recipients:;`). `raw` keeps every value.
+
+IOCs after per-message deduplication:
+
+| Corpus | ip | email | hostname | url | mailer |
+|---|---|---|---|---|---|
+| spamassassin | 21,399 | 43,734 | 60,852 | 5,556 | 3,148 |
+| nazario | 3,562 | 4,594 | 8,369 | 384 | 241 |
+| phishing_pot | 3,115 | 1,334 | 5,810 | 61 | 100 |
+
+IP classes (global / private / loopback / link-local / reserved): spamassassin
+14,598 / 1,733 / 5,049 / 11 / 8; nazario 2,245 / 718 / 471 / 29 / 99; phishing_pot
+2,027 / 502 / 544 / 0 / 42. 0 documentation-range addresses occur in the corpora.
+
 The raw-only hops in SpamAssassin come from 3 causes:
 - headers wrapped in `[...]`,
 - `;` used as a clause separator,
@@ -161,7 +198,3 @@ Corpus download sizes, measured with `du -sb`:
   bundled snapshot when name resolution failed.
 - **False IOC:** its IPv4 extraction reported `026.11.10.08`, a substring of the Gmail SMTP id
   `…2026.11.10.08.15.41`.
-- **Material worth porting (with MIT attribution):**
-  - `X-Forefront-Antispam-Report` field decoding: o365_exchange produced 11 tests, including
-    `X-Forefront-Antispam-Report`.
-  - The security-appliance header list.

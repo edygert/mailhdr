@@ -14,11 +14,17 @@ User requirements:
 - Analyses:
   - Received-chain hop timeline.
   - SPF/DKIM/DMARC as recorded in the headers.
-  - Spoofing and anomaly checks.
+  - Address header fields (From, Sender, Reply-To, Return-Path, and the other RFC 5322 address
+    fields), parsed and saved.
   - IOC extraction.
+- **Parsing only; no anomaly detection** (scope change, 2026-11-27). The tool parses the headers
+  and saves the data fields. It contains no anomaly rules, Findings, severities, scores, or
+  heuristic judgments (such as hop trust or registrable-domain guessing). Determining anomalies
+  from the saved fields is left to a separate program. The removed "spoofing and anomaly checks"
+  requirement is replaced by the address-field parsing above.
 - Outputs: terminal report, JSON, CSV.
 - **Offline only.** No DNS, HTTP, or socket traffic. No enrichment.
-- No trust-boundary config. Hop trust is judged by heuristics only.
+- No trust-boundary config, and no hop trust judgment.
 - Packaged with `uv init --package`.
 - **Execution model:** phases are implemented one at a time, and context is cleared between phases.
   Each phase below is self-contained: it lists the files to read first, the tasks, and the exit
@@ -53,13 +59,13 @@ Dependencies are pinned to the latest stable release on PyPI as checked on 2026-
   - no mbox support,
   - no From-clause split into HELO / rDNS / IP,
   - no Authentication-Results / DKIM tag parsing,
-  - no spoofing checks,
   - no IOC list,
   - no CSV output.
 - Constraint: the decoded header view applies NFC normalization with `errors="ignore"`, which can
   drop bytes. Evidence fields must use the `_raw` / `raw` values.
 
-**mgeeky/decode-spam-headers** is a reference only, not a dependency.
+**mgeeky/decode-spam-headers** was evaluated in Phase 0 and is not used: not a dependency, and no
+code or tables are ported from it (vendor header decoding was removed from scope on 2026-11-27).
 - License: MIT.
 - Structure: a single 274 KB script with 1 class and about 100 `test*` methods. No tests, no
   packaging.
@@ -67,9 +73,6 @@ Dependencies are pinned to the latest stable release on PyPI as checked on 2026-
 - Network calls: DNS lookups, and HTTP requests to `login.microsoftonline.com`. The `-R` flag may
   not reach the analysis class.
 - Bugs found in the code that was read, including a NameError in `testSubjecThreadTopic`.
-- Value: its vendor anti-spam header knowledge (Exchange/O365, Proofpoint, Cisco, Trend Micro,
-  Barracuda). Port selected header-decoding tables with MIT attribution if needed; do not import
-  the script.
 
 ## Test corpora (real data; never committed; stored outside the project)
 - Corpus root: `$MAILHDR_CORPUS_DIR` (default `~/mail-corpora/`, outside the repo). Each corpus goes
@@ -81,12 +84,12 @@ Dependencies are pinned to the latest stable release on PyPI as checked on 2026-
   | Subdir | Files to fetch | Download size | License | Purpose |
   |---|---|---|---|---|
   | `spamassassin/` | 5 `20030228_*.tar.bz2` archives from spamassassin.apache.org/old/publiccorpus | 6.6 MB compressed (bzip2); uncompressed size not measured | Apache SpamAssassin corpus terms | Legacy (2002–2003) MTA Received formats |
-  | `nazario/` | `phishing-2024` (15M), `phishing-2025` (18M), `20051114.mbox` (3.9M) from monkey.org/~jose/phishing | 36.9 MB | CC BY 4.0 | mbox loader; modern phishing auth headers; spoofing checks |
+  | `nazario/` | `phishing-2024` (15M), `phishing-2025` (18M), `20051114.mbox` (3.9M) from monkey.org/~jose/phishing | 36.9 MB | CC BY 4.0 | mbox loader; modern phishing auth headers; address headers |
   | `phishing_pot/` | the 500 most recent `.eml` files from `email/`, via the GitHub tree API or a sparse checkout | 61.3 MB, estimated from the 122,529-byte mean file size. The full set is 12,864 files and 1,576,217,980 bytes. | CC BY-NC 4.0 | Modern Authentication-Results, ARC, and O365 headers |
 
-- Optional: `lore/`, a few hundred legitimate messages exported from lore.kernel.org, for the
-  false-positive baseline. Its size has not been measured.
 - Excluded:
+  - `lore/` (legitimate lore.kernel.org messages): it was proposed as a false-positive baseline
+    for anomaly rules, which were removed from scope on 2026-11-27. It was not fetched.
   - TREC 2007: the download URL returns HTTP 404, and a usage agreement is required.
   - Enron: its Received headers were removed.
 - Malformed-header regression fixtures: copy selected files from mail-parser `tests/mails`
@@ -107,7 +110,7 @@ docs/evaluation.md         # Phase 0 results
 src/mailhdr/
   __init__.py  cli.py  loader.py  model.py
   hops.py                  # adapter: mail-parser receiveds -> Hop; From-clause split; TLS flag; UTC dates
-  auth.py  anomalies.py  iocs.py  _tokens.py
+  auth.py  addresses.py  iocs.py  analyze.py  _tokens.py
   output/text.py  output/json_out.py  output/csv_out.py
 tests/fixtures/*.eml  tests/fixtures/sample.mbox  tests/test_*.py
 ```
@@ -123,6 +126,10 @@ Read first: this file.
       `spoofed.eml` (From/Return-Path/Reply-To mismatch, `dmarc=fail`, reversed timestamps),
       `malformed_received.eml` (an unbalanced parenthesis and an unparseable date), and
       `ipv6_hops.eml` (`[IPv6:2001:db8::1]` forms).
+  - Correction recorded in Phase 4: the fixtures as written do not use documentation IPs and
+    `example.*` domains only. `gmail.eml` names `mx.google.com` and `google.com` and has 2
+    `2002::/16` addresses, `o365_exchange.eml` has 3 `2603:10b6::/32` addresses, and internal
+    hops use RFC 1918 and loopback addresses. The README fixture table states this.
 - [x] Generate `tests/fixtures/sample.mbox` from those `.eml` files with stdlib `mailbox.mbox`.
 - [x] Ask the user to approve the downloads. Then fetch the `spamassassin/`, `nazario/`, and
       `phishing_pot/` files listed in "Test corpora" (104.8 MB total) into `$MAILHDR_CORPUS_DIR`.
@@ -157,9 +164,11 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
     timestamp, timestamp_raw, delay_s, parse_errors)`
   - `AuthResult`
   - `DkimSig`
-  - `Finding(severity: info|warn|high, code, message, evidence)`
+  - `Finding(severity: info|warn|high, code, message, evidence)` (removed in Phase 4 with the
+    anomaly scope change; replaced by `Address`)
   - `Ioc(type, value, source_header, ip_class)`
-  - `Report(source, message_id, hops, auth, dkim, findings, iocs, headers_raw)`
+  - `Report(source, message_id, hops, auth, dkim, findings, iocs, headers_raw)` (`findings`
+    replaced by `addresses` in Phase 4)
 - [x] `loader.py`: `iter_messages(path) -> Iterator[(source_id, bytes)]`.
   - Read files as bytes.
   - A file whose first line starts with `From ` is split by a custom mbox splitter, not
@@ -275,47 +284,64 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/_tokens.py`.
   the header names no recording host. Details in `docs/evaluation.md`.
 - **Exit criteria:** `uv run pytest` passes.
 
-## Phase 4: Anomalies and IOCs
+## Phase 4: Address fields and IOCs
 Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/hops.py`, `src/mailhdr/auth.py`.
-- [ ] `anomalies.py` Findings:
-  - Domain mismatches between From and each of Return-Path, Sender, Reply-To, the Message-ID
-    domain, and the DKIM `d=` domain. Registrable domain = the last 2 labels, or the last 3 when
-    the second-level label is one of `co com org net ac gov edu`. Document this as a heuristic; no
-    public suffix list.
-  - Recorded `dmarc=fail`, `spf=fail|softfail`, and `dkim=fail`.
-  - A display name that contains an email address different from the actual address.
-  - Missing `Date`/`From`/`Message-ID`, or zero Received headers.
-  - Duplicate singleton headers (RFC 5322 §3.6).
-  - A private, loopback, link-local, or reserved IP in a non-origin hop.
-  - A HELO name that is a bare IP, or that differs from the rDNS name.
-  - A Received header that mail-parser could not parse.
-- [ ] `iocs.py`: extract IPv4/IPv6 (validated with `ipaddress`), email addresses, hostnames, and
+
+Scope change (2026-11-27): the anomaly checks first planned for this phase (`anomalies.py`, the
+`Finding` and `Severity` model, Finding codes with severities, and the registrable-domain
+heuristic) were implemented, then removed from this project. The rules and severities had no
+external source, and on the corpora the hop rules fired on most messages (for example
+`helo_rdns_mismatch` on 5,000 of 6,047 spamassassin messages). The project parses and saves the
+data fields; a separate program determines anomalies. Vendor anti-spam header decoding
+(`X-Forefront-Antispam-Report` and similar) was also removed from scope.
+- [x] `addresses.py` and `model.Address`: parse From, Sender, Reply-To, To, Cc, Bcc, the
+      `Resent-*` address fields, and Return-Path into 1 `Address` per mailbox (header name, raw
+      value, RFC 2047-decoded display name, address, local part, domain). Return-Path `<>` gives
+      `address = ""`; a value with no parseable mailbox gives `address = None` with `raw` kept.
+  - Added after the corpus run: Python 3.12 strict `getaddresses` returned no mailbox for 230
+    corpus values that contain `@`, including the unquoted display-name form
+    `security@paypal.com <service@paypal.com>` (nazario). A documented lenient fallback reads
+    them and sets `Address.lenient = True`.
+- [x] `iocs.py`: extract IPv4/IPv6 (validated with `ipaddress`), email addresses, hostnames, and
       URLs from all headers. Read `X-Originating-IP`, `X-Sender-IP`, `X-Mailer`, `User-Agent`, and
       the `X-MS-Exchange-*` client IP headers explicitly. Classify IPs as
       global/private/loopback/link-local/reserved. Deduplicate per message.
-- [ ] Optional: port a small table of vendor anti-spam headers (O365
-      `X-Forefront-Antispam-Report` SCL/SFV/CIP fields) from decode-spam-headers, with the MIT
-      attribution in the file header.
-- [ ] Tests: one targeted assertion per Finding code, and an IOC dedup test.
-- **Exit criteria:** `uv run pytest` passes; `spoofed.eml` produces `from_domain_mismatch` and
-  `dmarc_fail`.
+  - Added during implementation: `IpClass.DOCUMENTATION` (RFC 5737, RFC 3849, RFC 9637).
+    `ipaddress` reports these ranges as `is_private`; the class keeps them distinct from
+    RFC 1918 addresses.
+  - Hostnames come from structured positions (hop fields, email and URL domains, Message-ID
+    right sides, DKIM `d=`, `recorded_by`), not a free-text regex, which matches
+    Authentication-Results tokens such as `header.from`.
+  - Dedup key is `(type, value)`; the kept IOC has the first source header, and the
+    client-address and mailer headers are read before the rest.
+- [x] `analyze.py` (added to the target layout): `analyze(source, parsed) -> Report` runs hops,
+      auth, addresses, and IOCs, for Phases 5 and 6. `Report.findings` is replaced by
+      `Report.addresses`.
+- [x] Tests: address parsing (multiple mailboxes, groups, encoded display names, null
+      Return-Path, lenient fallback), IP classification, IOC extraction, and an IOC dedup test.
+- **Status: complete (2026-11-27).** `uv run pytest`: 125 passed (also under `unshare -rn`).
+  Corpus run over spamassassin, nazario, and phishing_pot (7,869 messages): 0 exceptions;
+  38,616 `Address` objects, of which 292 are `lenient`, 96 are a null Return-Path, and 322 have
+  no mailbox (4 of those 322 values contain `@`). Details in `docs/evaluation.md`.
+- **Exit criteria:** `uv run pytest` passes; `spoofed.eml` yields its Return-Path, From (display
+  name `security@example.com`, address `alerts@example.biz`), Reply-To, and To addresses, and
+  its recorded `dmarc=fail` result.
 
 ## Phase 5: Output and CLI
 Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/cli.py`.
 - [ ] `output/text.py`:
   - hop table (UTC time, delay, from_ip, from_rdns, by_host, proto, TLS),
   - auth block,
-  - findings sorted high → info,
+  - address block (header, display name, address, `lenient`),
   - IOC list.
 - [ ] `output/json_out.py`: `dataclasses.asdict` with a serializer for datetimes (ISO 8601) and IPs.
       Write a JSON array for multiple messages; `--jsonl` writes 1 object per line.
 - [ ] `output/csv_out.py`: one row per hop, with columns
-      `source,message_id,hop_index,timestamp_utc,delay_s,from_helo,from_rdns,from_ip,by_host,with,tls,id,for,flags`.
+      `source,message_id,hop_index,timestamp_utc,delay_s,from_helo,from_rdns,from_ip,by_host,with,tls,id,for,parse_errors`.
       `--csv-iocs PATH` writes an IOC CSV.
 - [ ] CLI: `mailhdr [-f text|json|jsonl|csv] [--csv-iocs PATH] [-o OUT] FILE...|-`.
-      Exit codes:
-  - 0: no high-severity Findings,
-  - 1: at least one high-severity Finding,
+      Exit codes (the high-severity exit code 1 was removed with the anomaly scope change):
+  - 0: every input was read,
   - 2: input or usage error.
 - [ ] Tests: CLI tests for each format against `gmail.eml` and `sample.mbox`.
 - **Exit criteria:** `uv run pytest` passes.
@@ -324,11 +350,11 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/cli.py`.
 Read first: `PLAN.md`, `docs/evaluation.md`.
 - [ ] `README.md`: keep the existing license and test data sources sections, and update the status
       line. Add install (`uv tool install .`), usage examples, the statement that the tool is
-      offline only and recorded auth results are not verified, the registrable-domain heuristic
-      limitation, and third-party attributions (mail-parser Apache-2.0, and decode-spam-headers MIT
-      if any tables were ported). Update the sentence that says no corpus test exists yet.
+      offline only, that recorded auth results are not verified, that the tool determines no
+      anomalies (it saves parsed fields for another program), and the third-party attribution
+      (mail-parser Apache-2.0). Update the sentence that says no corpus test exists yet.
 - [ ] `tests/test_corpus.py`: 1 `@pytest.mark.corpus` test per corpus, for `spamassassin/`,
-      `nazario/`, and `phishing_pot/` (and `lore/` if it was fetched). Each test skips when its
+      `nazario/`, and `phishing_pot/`. Each test skips when its
       subdirectory is absent. Each test runs the full analysis over every message and asserts:
       0 unhandled exceptions, the message count recorded in `docs/evaluation.md` (6,047, 1,322,
       500), and a Received parse rate (parsed `Hop`s / Received headers, from `hops.py`) at or above
@@ -338,7 +364,8 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
 
 ## Verification (Phase 6, end to end)
 1. `uv run pytest`: all tests pass.
-2. `uv run mailhdr tests/fixtures/spoofed.eml`: the expected Findings appear and the exit code is 1.
+2. `uv run mailhdr tests/fixtures/spoofed.eml`: the Return-Path, From, Reply-To, and To addresses
+   and the recorded `dmarc=fail` result appear, and the exit code is 0.
 3. `uv run mailhdr -f json tests/fixtures/gmail.eml | python3 -m json.tool`: the JSON is valid.
 4. `uv run mailhdr tests/fixtures/sample.mbox -f jsonl`: 1 line per message, with `path#N` sources.
 5. `uv run mailhdr -f csv tests/fixtures/*.eml > hops.csv`: every row has 14 columns.
@@ -347,6 +374,4 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
 8. `MAILHDR_CORPUS_DIR=~/mail-corpora uv run pytest -m corpus`:
    - 0 unhandled exceptions across all corpora,
    - the Received parse rate for each corpus is at least the mail-parser baseline recorded in
-     `docs/evaluation.md`,
-   - if `lore/` was fetched, the count of high-severity Findings on it (legitimate mail) is
-     recorded in `PLAN.md` as the false-positive baseline.
+     `docs/evaluation.md`.

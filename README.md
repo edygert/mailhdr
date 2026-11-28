@@ -1,15 +1,16 @@
 # mailhdr
 
 Offline email header analyzer for forensic review of `.eml` and mbox files. It reports the
-Received-chain hop timeline, the SPF/DKIM/DMARC results recorded in the headers (not
-re-verified), spoofing and anomaly checks, and extracted IOCs, as text, JSON, or CSV. It makes no
-DNS, HTTP, or socket connections.
+Received-chain hops, the SPF/DKIM/DMARC results recorded in the headers (not re-verified), the
+parsed address headers, and extracted IOCs, as text, JSON, or CSV. It makes no DNS, HTTP, or
+socket connections. It parses and saves header data only and determines no anomalies; that is
+left to the program that reads its output.
 
-Status: under development. Phases 0 to 3 of `PLAN.md` are complete (evaluation, data model,
-`.eml`/mbox loader, CLI skeleton, Received-header hop parsing, and parsing of the recorded
-Authentication-Results, ARC, Received-SPF, and DKIM-Signature headers). Anomaly checks, IOC
-extraction, and output are not yet implemented, so the CLI does not yet print the parsed hops or
-authentication results.
+Status: under development. Phases 0 to 4 of `PLAN.md` are complete (evaluation, data model,
+`.eml`/mbox loader, CLI skeleton, Received-header hop parsing, parsing of the recorded
+Authentication-Results, ARC, Received-SPF, and DKIM-Signature headers, address-header parsing,
+and IOC extraction). The text, JSON, and CSV output writers are not yet implemented, so the CLI
+does not yet print the parsed data.
 
 ## License
 
@@ -22,7 +23,7 @@ licenses (Apache-2.0 and PSF License Version 2); see `tests/fixtures/thirdparty/
 
 | Files | Source | License |
 |---|---|---|
-| `gmail.eml`, `o365_exchange.eml`, `postfix.eml`, `sendmail.eml`, `qmail.eml`, `spoofed.eml`, `malformed_received.eml`, `ipv6_hops.eml`, `unescaped_from.mbox` | Written for this project. Synthetic headers that use only RFC 5737 / RFC 3849 documentation IP addresses and `example.*` domains. | MIT (this project) |
+| `gmail.eml`, `o365_exchange.eml`, `postfix.eml`, `sendmail.eml`, `qmail.eml`, `spoofed.eml`, `malformed_received.eml`, `ipv6_hops.eml`, `unescaped_from.mbox` | Written for this project. Synthetic headers. Sender and recipient addresses use `example.*` domains, and external hop addresses are RFC 5737 / RFC 3849 documentation addresses. Exceptions, which imitate the real header formats: `gmail.eml` names the Google hosts `mx.google.com` and `google.com` and has 2 addresses in `2002::/16`; `o365_exchange.eml` has 3 addresses in Microsoft's `2603:10b6::/32`. Internal hops use RFC 1918 and loopback addresses. | MIT (this project) |
 | `sample.mbox` | Generated from the 8 synthetic `.eml` files above with the stdlib `mailbox.mbox` class. | MIT (this project) |
 | `thirdparty/mailparser_*.eml` (5 files) | [SpamScope/mail-parser](https://github.com/SpamScope/mail-parser) `tests/mails/`, copied unmodified | Apache-2.0 |
 | `thirdparty/cpython_*.eml` (2 files) | [python/cpython](https://github.com/python/cpython) `Lib/test/test_email/data/`, copied unmodified | PSF License Version 2 |

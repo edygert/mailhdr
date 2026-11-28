@@ -31,7 +31,7 @@ Every timezone-aware timestamp is converted to UTC; ``timestamp_raw`` keeps the 
 text, including its offset. mail-parser's ``delay`` value is ignored because it is ``0`` when a
 timestamp is missing; ``delay_s`` is recomputed from the parsed timestamps.
 
-This module records parse results only. It produces no Findings.
+This module records parse results only. It determines no anomalies.
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ def _ip(text: str) -> IPAddress | None:
         return None
 
 
-def _ip_literal(token: str) -> IPAddress | None:
+def ip_literal(token: str) -> IPAddress | None:
     """Validate ``[IPv4]``, ``[IPv6:addr]``, ``[addr]``, or a bare address."""
     m = _IP_LITERAL_RE.fullmatch(token)
     return _ip(m.group(1)) if m else _ip(token)
@@ -146,7 +146,7 @@ def parse_from_clause(value: str) -> tuple[str | None, str | None, IPAddress | N
 
     ip = _ip_in_comments(comments)
     if ip is None and first is not None:
-        ip = _ip_literal(first)
+        ip = ip_literal(first)
     return helo, rdns, ip
 
 

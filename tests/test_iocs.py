@@ -1,0 +1,122 @@
+from ipaddress import ip_address
+
+import pytest
+
+from conftest import FIXTURES
+from mailhdr.analyze import analyze
+from mailhdr.iocs import (
+    EMAIL,
+    HOSTNAME,
+    IP,
+    MAILER,
+    URL,
+    classify_ip,
+    extract_iocs,
+    find_emails,
+    find_ips,
+    find_urls,
+)
+from mailhdr.loader import iter_parsed
+from mailhdr.model import IpClass
+
+
+def _fixture(name):
+    [(source, _, parsed)] = list(iter_parsed(str(FIXTURES / name)))
+    return analyze(source, parsed)
+
+
+@pytest.mark.parametrize(
+    ("addr", "cls"),
+    [
+        ("8.8.8.8", IpClass.GLOBAL),
+        ("2603:10b6:5:1c0::12", IpClass.GLOBAL),
+        ("10.0.0.1", IpClass.PRIVATE),
+        ("100.64.1.1", IpClass.PRIVATE),
+        ("fd00::1", IpClass.PRIVATE),
+        ("127.0.0.1", IpClass.LOOPBACK),
+        ("::1", IpClass.LOOPBACK),
+        ("169.254.1.1", IpClass.LINK_LOCAL),
+        ("fe80::1", IpClass.LINK_LOCAL),
+        ("192.0.2.1", IpClass.DOCUMENTATION),
+        ("2001:db8::1", IpClass.DOCUMENTATION),
+        ("240.0.0.1", IpClass.RESERVED),
+        ("224.0.0.1", IpClass.RESERVED),
+        ("::ffff:10.0.0.1", IpClass.PRIVATE),
+    ],
+)
+def test_classify_ip(addr, cls):
+    assert classify_ip(ip_address(addr)) is cls
+
+
+def test_find_ips_validates_and_handles_literals():
+    text = (
+        "from x ([IPv6:2001:db8::1] [192.0.2.7]) id 15.20.8158.17; 14:02:11 +0000; "
+        "999.1.1.1 1.2.3.4.5 CIP:203.0.113.40;"
+    )
+    assert [str(a) for a in find_ips(text)] == ["192.0.2.7", "203.0.113.40", "2001:db8::1"]
+
+
+def test_find_emails_strips_property_keys_and_keeps_verp():
+    text = (
+        "spf=pass smtp.mailfrom=a@example.org; dkim=pass header.i=@example.org; "
+        "envelope-from=b@example.org; c bounces+u=example.net@lists.example.com"
+    )
+    assert list(find_emails(text)) == [
+        "a@example.org",
+        "b@example.org",
+        "bounces+u=example.net@lists.example.com",
+    ]
+
+
+def test_find_urls_trims_trailing_punctuation():
+    text = "<https://unsub.example.com/u?id=1>, (see http://example.org/a_(b)). ftp://f.example.net."
+    assert list(find_urls(text)) == [
+        "https://unsub.example.com/u?id=1",
+        "http://example.org/a_(b)",
+        "ftp://f.example.net",
+    ]
+
+
+def test_dedup_per_message_keeps_first_source_and_client_header_first():
+    headers = [
+        ("Received", "from a.example.org ([192.0.2.55]) by B.Example.net; Tue, 10 Nov 2026"),
+        ("Received", "from c.example.org ([192.0.2.55]) by b.example.net; Tue, 10 Nov 2026"),
+        ("From", "Bob <Bob@Example.org>"),
+        ("Reply-To", "bob@example.org"),
+        ("X-Originating-IP", "[192.0.2.55]"),
+        ("Message-ID", "<id1@b.example.net>"),
+    ]
+    iocs = extract_iocs(headers)
+    keys = [(i.type, i.value.lower()) for i in iocs]
+    assert len(keys) == len(set(keys))
+    ips = [i for i in iocs if i.type == IP]
+    assert [(i.value, i.source_header, i.ip_class) for i in ips] == [
+        ("192.0.2.55", "X-Originating-IP", IpClass.DOCUMENTATION)
+    ]
+    emails = [i for i in iocs if i.type == EMAIL]
+    assert [(i.value, i.source_header) for i in emails] == [("Bob@Example.org", "From")]
+    # Message-ID is a message identifier: its right side is a hostname, not an email address.
+    assert ("hostname", "b.example.net") in keys
+    assert not any(i.source_header == "Message-ID" and i.type == EMAIL for i in iocs)
+
+
+def test_fixture_iocs_include_explicit_headers_and_hops():
+    report = _fixture("o365_exchange.eml")
+    by_type = {}
+    for i in report.iocs:
+        by_type.setdefault(i.type, []).append(i)
+    ips = {i.value: (i.source_header, i.ip_class) for i in by_type[IP]}
+    assert ips["192.0.2.55"] == ("X-Originating-IP", IpClass.DOCUMENTATION)
+    assert ips["203.0.113.40"][0] == "X-MS-Exchange-Organization-OriginalClientIPAddress"
+    assert ips["10.167.243.152"] == ("Received", IpClass.PRIVATE)
+    assert ips["2603:10b6:408:fe::8"] == ("Received", IpClass.GLOBAL)
+    hosts = {i.value for i in by_type[HOSTNAME]}
+    assert "smtp.example.com" in hosts
+    assert "protection.outlook.example" in hosts
+
+    gmail = _fixture("gmail.eml")
+    assert [(i.value, i.source_header) for i in gmail.iocs if i.type == MAILER] == [
+        ("Thunderbird 128.4.0", "X-Mailer")
+    ]
+    spoofed = _fixture("spoofed.eml")
+    assert not [i for i in spoofed.iocs if i.type == URL]  # the URL is in the body, not a header

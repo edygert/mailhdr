@@ -1,7 +1,7 @@
 """Command-line entry point (``mailhdr``).
 
-Exit codes: 0 = no high-severity findings, 1 = at least one high-severity finding,
-2 = input or usage error (argparse also exits with 2 on usage errors).
+Exit codes: 0 = every input was read, 2 = input or usage error (argparse also exits with 2 on
+usage errors).
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from mailhdr import __version__
 from mailhdr.loader import LoaderError, MboxSplit, iter_parsed
 
 EXIT_OK = 0
-EXIT_HIGH = 1
 EXIT_ERROR = 2
 
 FORMATS = ("text", "json", "jsonl", "csv")

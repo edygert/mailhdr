@@ -1,8 +1,11 @@
-"""Data model shared by the parsers, analyzers, and output writers.
+"""Data model shared by the parsers and output writers.
 
 All classes are plain dataclasses so that ``dataclasses.asdict`` can serialize a ``Report``.
 Raw header values are kept verbatim (``raw`` / ``headers_raw``) so that evidence is never derived
 from mail-parser's NFC-normalized decoded view, which drops undecodable bytes.
+
+The model holds parsed header data only. It has no anomaly verdicts, scores, or severities;
+determining anomalies from these fields is left to the consuming program.
 """
 
 from __future__ import annotations
@@ -15,29 +18,19 @@ from ipaddress import IPv4Address, IPv6Address
 type IPAddress = IPv4Address | IPv6Address
 
 
-class Severity(StrEnum):
-    """Finding severity. Ordered from lowest to highest."""
-
-    INFO = "info"
-    WARN = "warn"
-    HIGH = "high"
-
-    @property
-    def rank(self) -> int:
-        """0 for info, 1 for warn, 2 for high; used to sort findings high to info."""
-        return _SEVERITY_RANK[self]
-
-
-_SEVERITY_RANK = {Severity.INFO: 0, Severity.WARN: 1, Severity.HIGH: 2}
-
-
 class IpClass(StrEnum):
-    """Address class assigned by ``ipaddress`` properties."""
+    """Address class; ``mailhdr.iocs.classify_ip`` defines the ranges of each class.
+
+    ``DOCUMENTATION`` (RFC 5737, RFC 3849, RFC 9637) is separate from ``PRIVATE`` and
+    ``RESERVED`` because ``ipaddress`` reports these ranges as ``is_private``, and the synthetic
+    test fixtures use them in place of global addresses.
+    """
 
     GLOBAL = "global"
     PRIVATE = "private"
     LOOPBACK = "loopback"
     LINK_LOCAL = "link-local"
+    DOCUMENTATION = "documentation"
     RESERVED = "reserved"
 
 
@@ -106,13 +99,26 @@ class DkimSig:
 
 
 @dataclass
-class Finding:
-    """One analysis result. ``evidence`` holds the raw header text the finding is based on."""
+class Address:
+    """One mailbox from an address header (RFC 5322 sections 3.6.2, 3.6.3, 3.6.6, 3.6.7).
 
-    severity: Severity
-    code: str
-    message: str
-    evidence: str = ""
+    ``header`` is the field name as written and ``raw`` its complete raw value; a header with
+    several mailboxes yields 1 ``Address`` per mailbox, each with the same ``raw``.
+    ``display_name`` is RFC 2047-decoded. ``address`` is the addr-spec as
+    ``email.utils.getaddresses`` returns it; it is ``""`` for the Return-Path null reverse-path
+    ``<>`` (RFC 5321 section 4.5.5), and None when no mailbox could be parsed from the value.
+    ``local_part`` and ``domain`` split ``address`` at its last ``@`` and keep their case.
+    ``lenient`` is True when strict ``getaddresses`` rejected the value and the mailbox came from
+    the fallback described in ``mailhdr.addresses``; the value is then not valid RFC 5322.
+    """
+
+    header: str
+    raw: str
+    display_name: str | None = None
+    address: str | None = None
+    local_part: str | None = None
+    domain: str | None = None
+    lenient: bool = False
 
 
 @dataclass
@@ -127,13 +133,13 @@ class Ioc:
 
 @dataclass
 class Report:
-    """Analysis result for one message."""
+    """Parsed header data for one message."""
 
     source: str
     message_id: str | None = None
     hops: list[Hop] = field(default_factory=list)
     auth: list[AuthResult] = field(default_factory=list)
     dkim: list[DkimSig] = field(default_factory=list)
-    findings: list[Finding] = field(default_factory=list)
+    addresses: list[Address] = field(default_factory=list)
     iocs: list[Ioc] = field(default_factory=list)
     headers_raw: list[tuple[str, str]] = field(default_factory=list)

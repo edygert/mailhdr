@@ -3,10 +3,15 @@
 Indicator types
 ---------------
 - ``ip``: IPv4 and IPv6 addresses found anywhere in a header value, validated with
-  ``ipaddress.ip_address`` and classified by ``classify_ip``. The ``IPv6:`` prefix of an RFC 5321
-  address literal is removed before matching.
+  ``ipaddress.ip_address`` and classified by ``classify_ip``, plus each hop's ``from_ip``. The
+  ``IPv6:`` prefix of an RFC 5321 address literal is ignored when matching. A dotted quad in
+  free text can also be a version number or an identifier (``Version 4.2.0.58``), so an IP whose
+  every occurrence is in free text has ``free_text = True``; positions that state an IP are a
+  hop's ``from_ip``, an address literal ``[...]``, a client-address header, and a
+  ``client-ip=``, ``smtp.remote-ip=``, or ``smtp.client-ip=`` value.
 - ``email``: addresses of the form ``local@domain`` with a dotted domain whose last label is
-  alphabetic. Not taken from ``Message-ID``, ``In-Reply-To``, ``References``, ``Content-ID``, and
+  alphabetic or an IDNA A-label (``xn--...``), and ``local@[domain literal]``, as written. Not
+  taken from ``Message-ID``, ``In-Reply-To``, ``References``, ``Content-ID``, and
   ``Resent-Message-ID``, whose values are message identifiers, not mailboxes.
 - ``url``: ``http``, ``https``, and ``ftp`` URLs. Trailing ``.,;:!?`` characters and an
   unbalanced trailing ``)`` or ``>`` are removed.
@@ -23,10 +28,11 @@ The client-address headers (``X-Originating-IP``, ``X-Sender-IP``, ``X-Client-IP
 ``X-Source-IP``, ``X-MS-Exchange-Organization-OriginalClientIPAddress``,
 ``X-MS-Exchange-CrossTenant-OriginalAttributedTenantConnectingIp``) and the mailer headers are
 read first, then every header in file order. Indicators are deduplicated per message on
-``(type, value)``, with IP addresses compared in ``ipaddress`` canonical form and email addresses
-and hostnames compared case-insensitively. The kept ``Ioc`` has the ``source_header`` of the
-first occurrence, so an address that is in a client-address header and in a Received header is
-reported with the client-address header.
+``(type, value)``, with IP addresses compared in ``ipaddress`` canonical form, hostnames compared
+case-insensitively (RFC 4343), and email addresses compared with a case-insensitive domain and
+an exact local part (RFC 5321 section 2.4: the local part is case-sensitive). The kept ``Ioc``
+has the value and the ``source_header`` of the first occurrence, so an address that is in a
+client-address header and in a Received header is reported with the client-address header.
 
 Values that contain RFC 2047 encoded words are scanned both as written and decoded.
 """
@@ -83,12 +89,23 @@ _IPV4_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\w)")
 _IPV6_RE = re.compile(
     r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}(?:[0-9A-Fa-f]{1,4}|(?:\d{1,3}\.){3}\d{1,3})?(?![\w:])"
 )
-_DOMAIN = r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}"
-_EMAIL_RE = re.compile(r"(?<![\w.!#$%&'*+/=?^`{|}~-])[\w.!#$%&'*+/=?^`{|}~-]+@" + _DOMAIN + r"\b")
-_HOSTNAME_RE = re.compile(r"^" + _DOMAIN + r"$")
-_KEY_PREFIXES = frozenset(
-    {"envelope-from", "envelope-sender", "identity", "mailfrom", "sender", "from", "helo"}
+# The top-level label is alphabetic or an IDNA A-label (RFC 5890: "xn--...").
+_DOMAIN = (
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"(?:xn--[A-Za-z0-9-]{1,59}|[A-Za-z]{2,63})"
 )
+_LOCAL = r"[\w.!#$%&'*+/=?^`{|}~-]+"
+_EMAIL_RE = re.compile(
+    r"(?<![\w.!#$%&'*+/=?^`{|}~-])" + _LOCAL + r"@(?:" + _DOMAIN + r"\b|\[[^\[\]\s]+\])"
+)
+_HOSTNAME_RE = re.compile(r"^" + _DOMAIN + r"$")
+# Keys whose value is an address: RFC 8601 ptype.property (smtp.mailfrom=, header.from=, ...)
+# and the RFC 7208 section 9.1 Received-SPF keys. Only these "key=" prefixes are removed from a
+# match, because "=" is valid in a local part (VERP "list+a=example.com@...").
+_RFC8601_PTYPE_RE = re.compile(r"^(?:smtp|header|body|policy)\.[A-Za-z0-9-]+$", re.IGNORECASE)
+_SPF_KEYS = frozenset({"envelope-from", "identity", "helo", "receiver", "client-ip"})
+# Keys whose value states an IP address.
+_IP_KEY_RE = re.compile(r"(?:client-ip|smtp\.remote-ip|smtp\.client-ip)\s*=\s*$", re.IGNORECASE)
 _URL_RE =re.compile(r"\b(?:https?|ftp)://[^\s<>\"'`]+", re.IGNORECASE)
 _URL_TRAILING = ".,;:!?"
 _MSGID_RE = re.compile(r"<[^<>@\s]+@([^<>\s]+)>")
@@ -133,32 +150,49 @@ def _valid_ip(text: str) -> IPAddress | None:
         return None
 
 
-def find_ips(text: str) -> Iterator[IPAddress]:
-    """Yield every valid IPv4 and IPv6 address in ``text``, in order of appearance per family."""
-    text = _IPV6_PREFIX_RE.sub(" ", text)
-    for m in _IPV4_RE.finditer(text):
-        if (addr := _valid_ip(m.group(0))) is not None:
-            yield addr
-    for m in _IPV6_RE.finditer(text):
-        candidate = m.group(0)
-        if not any(c not in ":" for c in candidate):
+def _ip_matches(text: str) -> Iterator[tuple[IPAddress, bool]]:
+    """Yield ``(address, stated)`` for every valid IPv4 and IPv6 address in ``text``.
+
+    ``stated`` is True when the position states an IP address: an address literal
+    (``[192.0.2.1]``, ``[IPv6:2001:db8::1]``) or the value of a ``client-ip=``,
+    ``smtp.remote-ip=``, or ``smtp.client-ip=`` key.
+    """
+    # Replace "IPv6:" with 5 spaces, so that match positions stay those of ``text``.
+    scan = _IPV6_PREFIX_RE.sub("     ", text)
+    candidates = [(m, _valid_ip(m.group(0))) for m in _IPV4_RE.finditer(scan)]
+    for m in _IPV6_RE.finditer(scan):
+        if any(c != ":" for c in m.group(0)):
+            addr = _valid_ip(m.group(0))
+            candidates.append((m, addr if isinstance(addr, IPv6Address) else None))
+    for m, addr in candidates:
+        if addr is None:
             continue
-        if (addr := _valid_ip(candidate)) is not None and isinstance(addr, IPv6Address):
-            yield addr
+        before = text[: m.start()]
+        literal = before.rstrip(" ").endswith("[") or before.lower().endswith("[ipv6:")
+        literal = literal and text[m.end() : m.end() + 1] == "]"
+        yield addr, literal or _IP_KEY_RE.search(before) is not None
+
+
+def find_ips(text: str) -> Iterator[IPAddress]:
+    """Yield every valid IPv4 and IPv6 address in ``text``: IPv4 first, then IPv6."""
+    for addr, _stated in _ip_matches(text):
+        yield addr
 
 
 def find_emails(text: str) -> Iterator[str]:
-    """Yield every email address in ``text``.
+    """Yield every email address in ``text``, as written.
 
-    ``=`` is valid in a local part (VERP ``list+a=example.com@...``, SRS ``SRS0=...@...``), so
-    ``key=`` is removed only when ``key`` contains ``.`` (RFC 8601 ``ptype.property``, as in
-    ``smtp.mailfrom=a@b``) or is a Received-SPF key (``envelope-from``, ``identity``, ...). An
-    address whose local part is then empty (``header.i=@example.org``) is dropped.
+    ``=`` is valid in a local part (VERP ``list+a=example.com@...``, SRS ``SRS0=...@...``), so a
+    ``key=`` prefix is removed only for an RFC 8601 ``ptype.property`` key (``smtp.mailfrom=``,
+    ``header.from=``) or an RFC 7208 Received-SPF key (``envelope-from=``, ``identity=``, ...).
+    An address whose local part is then empty (``header.i=@example.org``) is dropped.
     """
     for m in _EMAIL_RE.finditer(text):
         email = m.group(0)
         key, sep, rest = email.partition("=")
-        if sep and "@" not in key and ("." in key or key.lower() in _KEY_PREFIXES):
+        if sep and "@" not in key and (
+            _RFC8601_PTYPE_RE.match(key) or key.lower() in _SPF_KEYS
+        ):
             email = rest
         if not email.startswith("@"):
             yield email
@@ -200,33 +234,55 @@ def hostname(text: str | None) -> str | None:
     return name if _HOSTNAME_RE.match(name) else None
 
 
+def _dedup_key(type_: str, value: str) -> str:
+    """Hostnames compare case-insensitively (RFC 4343). An email address compares its domain
+    case-insensitively and its local part exactly (RFC 5321 section 2.4)."""
+    if type_ == HOSTNAME:
+        return value.lower()
+    if type_ == EMAIL:
+        local, _, domain = value.rpartition("@")
+        return f"{local}@{domain.lower()}"
+    return value
+
+
 class _Collector:
     def __init__(self) -> None:
         self.iocs: list[Ioc] = []
-        self._seen: set[tuple[str, str]] = set()
+        self._seen: dict[tuple[str, str], Ioc] = {}
 
-    def add(self, type_: str, value: str, source: str, ip_class: IpClass | None = None) -> None:
-        key = value.lower() if type_ in (EMAIL, HOSTNAME) else value
-        if (type_, key) in self._seen:
+    def add(
+        self,
+        type_: str,
+        value: str,
+        source: str,
+        ip_class: IpClass | None = None,
+        free_text: bool = False,
+    ) -> None:
+        key = (type_, _dedup_key(type_, value))
+        if (seen := self._seen.get(key)) is not None:
+            seen.free_text = seen.free_text and free_text
             return
-        self._seen.add((type_, key))
-        self.iocs.append(Ioc(type=type_, value=value, source_header=source, ip_class=ip_class))
+        ioc = Ioc(type=type_, value=value, source_header=source, ip_class=ip_class,
+                  free_text=free_text)
+        self._seen[key] = ioc
+        self.iocs.append(ioc)
 
-    def add_ip(self, addr: IPAddress, source: str) -> None:
-        self.add(IP, str(addr), source, classify_ip(addr))
+    def add_ip(self, addr: IPAddress, source: str, free_text: bool = False) -> None:
+        self.add(IP, str(addr), source, classify_ip(addr), free_text)
 
     def add_host(self, text: str | None, source: str) -> None:
         if (name := hostname(text)) is not None:
             self.add(HOSTNAME, name, source)
 
-    def scan(self, name: str, value: str) -> None:
+    def scan(self, name: str, value: str, ips_stated: bool = False) -> None:
+        """Scan 1 header value. ``ips_stated`` marks a header whose value states an IP address."""
         texts = [unfold(value)]
         if (decoded := decode_encoded_words(value)) is not None:
             texts.append(decoded)
         is_msgid = name.lower() in MESSAGE_ID_HEADERS
         for text in texts:
-            for addr in find_ips(text):
-                self.add_ip(addr, name)
+            for addr, stated in _ip_matches(text):
+                self.add_ip(addr, name, free_text=not (stated or ips_stated))
             for url in find_urls(text):
                 self.add(URL, url, name)
                 self.add_host(url_host(url), name)
@@ -257,11 +313,13 @@ def extract_iocs(
                 if text := unfold(value).strip():
                     out.add(MAILER, text, name)
             else:
-                out.scan(name, value)
+                out.scan(name, value, ips_stated=True)
     for name, value in headers:
         if name.strip().lower() not in explicit:
             out.scan(name, value)
     for hop in hops:
+        if hop.from_ip is not None:
+            out.add_ip(hop.from_ip, "Received")
         out.add_host(hop.from_helo, "Received")
         out.add_host(hop.from_rdns, "Received")
         out.add_host(hop.by_host, "Received")

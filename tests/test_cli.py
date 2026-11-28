@@ -57,7 +57,7 @@ def test_text_gmail(capsys):
     assert "Authentication results: 8 (as recorded in the headers; not verified)" in out
     assert "DKIM signatures: 1 (not verified)" in out
     assert "Addresses: 3" in out
-    assert "IOCs: 13" in out
+    assert "IOCs: 12" in out
 
 
 def test_text_sample_mbox(capsys):
@@ -85,7 +85,10 @@ def test_jsonl_gmail(capsys):
     assert obj["hops"][1]["delay_s"] == 2.0
     assert obj["dkim"][0]["signed_at"] == "2025-11-10T16:15:40+00:00"
     assert {"type": "ip", "value": "192.0.2.10", "source_header": "Received",
-            "ip_class": "documentation"} in obj["iocs"]
+            "ip_class": "documentation", "free_text": False} in obj["iocs"]
+    assert obj["message_ids"] == ["<CAF1a2b3c4d5e6f@mail.example.org>"]
+    assert (obj["mbox_from_line"], obj["mbox_offset"]) == (None, None)
+    assert [h["tls"] for h in obj["hops"]] == [True, True, None]
     assert obj["headers_raw"][0] == ["Delivered-To", "alice@example.net"]
 
 
@@ -117,3 +120,15 @@ def test_stdin(monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
     assert main(["-f", "jsonl", "-"]) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["source"] == "-"
+
+
+def test_mbox_separator_and_offset_recorded(capsys):
+    path = FIXTURES / "sample.mbox"
+    data = path.read_bytes()
+    assert main(["-f", "jsonl", str(path)]) == EXIT_OK
+    objs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    for obj in objs:
+        offset = obj["mbox_offset"]
+        line = data[offset:].split(b"\n", 1)[0].decode("ascii", "surrogateescape")
+        assert line == obj["mbox_from_line"] and line.startswith("From ")
+    assert objs[0]["mbox_offset"] == 0

@@ -26,6 +26,15 @@ Output is a terminal text report or JSON Lines. Version: 0.1.0.
 - **No anomaly detection.** `mailhdr` parses the headers and saves the data fields. It applies
   no anomaly rules, severities, scores, or hop-trust judgments. A separate program reads the
   JSON Lines output to determine anomalies.
+- **RFC interpretation only.** A field value is given the meaning that the RFCs define for it
+  (RFC 5321, RFC 5322, RFC 6532, RFC 8601, RFC 8617, RFC 7208, RFC 6376). Where a value has no
+  clear meaning, `mailhdr` records no interpreted value: for example a date whose zone is not
+  a `+hhmm` offset or a known zone name keeps its wall-clock time with no offset, and
+  an `Authentication-Results` value with no authserv-id in the RFC 8601 position gets
+  `recorded_by = null`. A value that is not valid RFC syntax is still recorded when its parts
+  are unambiguous, and is then flagged: `lenient = true` on addresses and authentication
+  results, and a `parse_errors` code on hops. The raw value is always kept (`raw`,
+  `timestamp_raw`, `headers_raw`).
 - **Inputs:** a single message (`.eml` or raw header text), an mbox file, or stdin (`-`). A
   file whose first line starts with `From ` is read as an mbox; any other file is read as 1
   message. Messages carved from packet captures, or stored as Outlook `.msg` files, must be
@@ -81,17 +90,23 @@ mailhdr -f jsonl *.eml | jq -c '.auth[] | select(.method == "dmarc")'
 
 Each section contains, in this order:
 
-1. the source and the `Message-ID`;
+1. the source, the mbox separator line and its byte offset (mbox input only), and the
+   `Message-ID` (`AMBIGUOUS` with every value when the message has more than 1);
 2. the hop table: index, UTC time, delay from the previous hop in seconds, from IP, from rDNS,
-   by host, `with` protocol, TLS. Below the table, each hop's parse errors are listed, and the
-   date text is shown for each hop whose date did not parse or has no zone;
-3. the recorded authentication results: header, `recorded_by`, method, result, reason, and
-   properties;
-4. the DKIM signatures: `d=`, `s=`, `a=`, `t=`, `x=`, whether `From` is in `h=`, and `h=`;
+   by host, `with` protocol, TLS (`yes` when the header states TLS, `no` when it states that no
+   TLS was used, `-` when it states neither or states both). Below the table, each hop's parse
+   errors are listed, and the date text is shown for each hop whose date did not parse or has no
+   offset;
+3. the recorded authentication results: header, `recorded_by`, method (with its version, as in
+   `dkim/1`), result, the `lenient` flag, reason, and properties; an ambiguous property is shown
+   as `key=AMBIGUOUS[value 1 | value 2]`;
+4. the DKIM signatures: `d=`, `s=`, `a=`, `t=`, `x=`, whether `From` is in `h=` (`-` when `h=`
+   is absent or ambiguous), the `lenient` flag, and `h=`, followed by each ambiguous tag;
 5. the address table: header, display name, address, and the `lenient` flag;
-6. the IOC table: type, value, IP class, and the first header the value was found in.
+6. the IOC table: type, value, IP class, the `free_text` flag (for `ip`), and the first header
+   the value was found in.
 
-An empty value is shown as `-`. A timestamp from a date with no zone is shown with the suffix
+An empty or unknown value is shown as `-`. A timestamp with no offset is shown with the suffix
 ` (no zone)`.
 
 Header values are untrusted. Before printing, the text report escapes every character of the
@@ -108,19 +123,19 @@ Message-ID: <deadbeef@example.biz>
 
 Hops: 3 (origin first; times in UTC; delay in seconds)
   #  Time (UTC)           Delay  From IP        From rDNS       By host                  Proto  TLS
-  1  2026-11-15 13:30:00  -      127.0.0.1      localhost       bank-secure.example.biz  ESMTP  no
-  2  2026-11-15 12:05:00  -5100  203.0.113.200  -               mx.example.net           ESMTP  no
-  3  2026-11-15 12:00:00  -300   198.51.100.2   mx.example.net  mbox.example.net         ESMTP  no
+  1  2026-11-15 13:30:00  -      127.0.0.1      localhost       bank-secure.example.biz  ESMTP  -
+  2  2026-11-15 12:05:00  -5100  203.0.113.200  unknown         mx.example.net           ESMTP  -
+  3  2026-11-15 12:00:00  -300   198.51.100.2   mx.example.net  mbox.example.net         ESMTP  -
 
 Authentication results: 3 (as recorded in the headers; not verified)
-  Header                  Recorded by     Method  Result    Details
-  Authentication-Results  mx.example.net  dkim    fail      reason="signature verification failed" header.d=example.biz header.s=s1
-  Authentication-Results  mx.example.net  spf     softfail  smtp.mailfrom=bounce@example.biz
-  Authentication-Results  mx.example.net  dmarc   fail      header.from=example.com
+  Header                  Recorded by     Method  Result    Lenient  Details
+  Authentication-Results  mx.example.net  dkim    fail      no       reason="signature verification failed" header.d=example.biz header.s=s1
+  Authentication-Results  mx.example.net  spf     softfail  no       smtp.mailfrom=bounce@example.biz
+  Authentication-Results  mx.example.net  dmarc   fail      no       header.from=example.com
 
 DKIM signatures: 1 (not verified)
-  d=           s=  a=          t= (UTC)             x= (UTC)  From signed  h=
-  example.biz  s1  rsa-sha256  2025-11-15 12:00:00  -         no           to:subject:date
+  d=           s=  a=          t= (UTC)             x= (UTC)  From signed  Lenient  h=
+  example.biz  s1  rsa-sha256  2025-11-15 12:00:00  -         no           no       to:subject:date
 
 Addresses: 4
   Header       Display name          Address               Lenient
@@ -130,64 +145,128 @@ Addresses: 4
   To           -                     victim@example.net    no
 
 IOCs: 15
-  Type      Value                    IP class       First header
-  email     bounce@example.biz       -              Return-Path
-  ip        198.51.100.2             documentation  Received
-  ip        127.0.0.1                loopback       Received
-  hostname  mx.example.net           -              Received
+  Type      Value                    IP class       Free text  First header
+  email     bounce@example.biz       -              -          Return-Path
+  ip        198.51.100.2             documentation  no         Received
+  ip        127.0.0.1                loopback       no         Received
+  hostname  mx.example.net           -              -          Received
 ```
 
 ### JSON Lines
 
 Each line is 1 `Report` object, converted with `dataclasses.asdict` (classes in
-`src/mailhdr/model.py`). Datetimes are ISO 8601 strings: a timestamp with a zone is in UTC and
-ends in `+00:00`, and a timestamp from a date with no zone has no offset. IP addresses are
-strings.
+`src/mailhdr/model.py`). Datetimes are ISO 8601 strings: a timestamp whose date states an
+offset or a known zone name is converted to UTC and ends in `+00:00`; any other timestamp is the
+wall-clock time written in the header, with no offset. IP addresses are strings.
 
 | Key | Contents |
 |---|---|
 | `source` | The input path, or `-` for stdin. For an mbox, `PATH#N`, where N is the message number counted from 1. |
-| `message_id` | The `Message-ID` value, or `null` |
-| `hops` | 1 object per Received header, oldest first: `index raw from_helo from_rdns from_ip by_host with_proto tls id for_addr timestamp timestamp_raw delay_s parse_errors` |
-| `auth` | 1 object per recorded result: `source_header method result raw recorded_by reason properties arc_instance verified` |
-| `dkim` | 1 object per DKIM-Signature header: `raw tags version algorithm canonicalization domain selector signed_at expires_at signed_headers body_hash from_signed verified` |
+| `message_ids` | The value of every `Message-ID` header, in file order, with comments removed. More than 1 entry means the message identifier is ambiguous; an empty list means the message has none. |
+| `mbox_from_line`, `mbox_offset` | For a message from an mbox: the separator line as written (without its line ending) and its byte offset in the input, so that the split can be checked against the input file. `null` for a single message. |
+| `hops` | 1 object per Received header, oldest first: `index raw from_helo from_rdns from_ip from_comments by_host with_proto tls tls_evidence id for_addr timestamp timestamp_raw delay_s parse_errors` |
+| `auth` | 1 object per recorded result: `source_header method result raw recorded_by method_version reason properties duplicate_properties arc_instance lenient verified` |
+| `dkim` | 1 object per DKIM-Signature header: `raw tags duplicate_tags lenient version algorithm canonicalization domain selector signed_at expires_at signed_headers body_hash from_signed verified` |
 | `addresses` | 1 object per mailbox in From, Sender, Reply-To, To, Cc, Bcc, the `Resent-*` address headers, and Return-Path: `header raw display_name address local_part domain lenient` |
-| `iocs` | 1 object per `(type, value)` pair: `type value source_header ip_class` |
+| `iocs` | 1 object per `(type, value)` pair: `type value source_header ip_class free_text` |
 | `headers_raw` | Every header as a 2-element array `[name, raw value]`, in file order |
 
-Field values:
+`hops[].parse_errors` codes:
 
-- `hops[].parse_errors`: `received_unparsed` (mail-parser split no clause from the header),
-  `received_date_unparsed`, `received_date_no_zone`, and
-  `received_header_defect: REASON (recovered=true|false)` (a mail-parser Received defect).
+| Code | Meaning |
+|---|---|
+| `received_unparsed` | mail-parser split no clause from the header |
+| `received_header_defect: REASON (recovered=true\|false)` | a mail-parser Received defect |
+| `received_date_unparsed` | the date text did not parse; `timestamp` is `null` |
+| `received_date_no_zone` | the date has no zone; `timestamp` has no offset |
+| `received_date_invalid_zone` | the zone is neither `+hhmm`/`-hhmm` nor a name (`+5`, `+530`); `timestamp` has no offset |
+| `received_date_unknown_zone` | the zone is a name whose meaning is not known (`CEST`, `BST`, the military letters other than `Z`); `timestamp` has no offset |
+| `received_date_nonstandard` | the date parsed, but is not RFC 5322 date-time syntax (`MM/DD/YYYY`, ISO 8601, fractional seconds, text after the zone, a 12-hour time, an offset written with a colon) |
+| `received_date_weekday_mismatch` | the weekday is not the weekday of the date as written (RFC 5322 section 3.3), so the date contradicts itself; `timestamp` holds the calendar date as written and `delay_s` is `null` for this hop and the next |
+| `received_from_ip_nonstandard` | the `from` clause contains an IP in a position RFC 5321 does not define for the connecting address (`from host [ip]` outside the TCP-info comment, `(ip:port)`); `from_ip` is `null` |
+
+Other field values:
+
+- `hops[].from_rdns`: the rDNS name as written, including `unknown`, which Postfix and qmail
+  write when the reverse lookup found no name. `from_comments`: the comments of the `from`
+  clause as written (for example sendmail's `may be forged`).
+- `hops[].tls`: `true` when the header states TLS; `false` when it states that no TLS was used
+  (`TLS-CIPHER: <none>`); `null` when it states neither, because the absence of a statement
+  does not show whether TLS was used, and when it states both, which is a contradiction. TLS is
+  stated by an RFC 3848 TLS protocol type (`ESMTPS`, `ESMTPSA`, and the LMTP and UTF8 forms),
+  `HTTPS`, or a `/TLS` component as the `with` value, or by a comment that names the negotiated
+  protocol or cipher (`version=TLS1_3`, `using TLSv1.3`, `cipher=`, Exim's
+  `TLSv1:DES-CBC3-SHA:168`, `TLS-CIPHER: NAME`). `tls_evidence` holds the stating text, or both
+  statements separated by `; ` for a contradiction.
 - `hops[].delay_s`: seconds since the previous hop; `null` for the first hop and when either
-  timestamp is missing or has no zone. A negative value means the hop's timestamp is earlier
-  than the previous hop's.
-- `addresses[].address`: `""` for the null Return-Path `<>`; `null` when no mailbox could be
-  parsed (`raw` keeps the value). `lenient` is `true` when Python's strict
-  `email.utils.getaddresses` rejected the value and the fallback parser in
-  `src/mailhdr/addresses.py` read it.
+  timestamp is missing, has no offset, or is contradicted by its weekday. A negative value means
+  the hop's timestamp is earlier than the previous hop's.
+- `auth[].recorded_by`: the authserv-id (Authentication-Results and ARC-Authentication-Results)
+  or the `receiver=` key (Received-SPF); `null` when the header names none in that position. It
+  is always `null` for ARC-Seal, which states its signing domain in `d=` (in `properties`) and
+  no authserv-id. No host name is read from a Received-SPF comment, which is free text.
+- `auth[].lenient`: `true` when the Authentication-Results or ARC-Authentication-Results value
+  is not RFC 8601 section 2.2 syntax. Examples: no authserv-id, an `action=` key (Exchange
+  Online), a `/` in an unquoted property value (`header.b=Ab/cd`), a trailing `;`, RFC 2047
+  encoded words. For ARC-Seal, `true` when a tag name occurs more than once (RFC 6376
+  section 3.2). Always `false` for Received-SPF, whose syntax is not checked.
+- `auth[].duplicate_properties`, `dkim[].duplicate_tags`: a key or tag that occurs more than
+  once with different values is ambiguous. It is left out of `properties`/`tags`, all its values
+  are listed here, and the field derived from it is `null` (for example `dkim[].domain` when
+  `d=` has 2 values, or `auth[].result` when an ARC-Seal has 2 `cv=` values). `dkim[].lenient`
+  is `true` when any tag name occurs more than once. `dkim[].from_signed` is `null` when `h=` is
+  absent or ambiguous.
+- `addresses[].address`: an addr-spec; `""` for the null Return-Path `<>`; `null` when no
+  mailbox could be parsed, including a value that holds only a display name or a local part
+  (`John Doe`, `MAILER-DAEMON`) and a value with an unclosed quoted string or comment. `raw`
+  keeps the value. `lenient` is `true` when the address is not an RFC 5322 addr-spec, or Python's
+  strict `email.utils.getaddresses` rejected the value, and the fallback parser in
+  `src/mailhdr/addresses.py` read it; the fallback records no display name when part of the
+  value yields no mailbox, because that part may belong to the display name.
 - `iocs[].type`: `ip`, `email`, `hostname`, `url`, or `mailer`. `iocs[].ip_class` (for `ip`
   only): `global`, `private`, `loopback`, `link-local`, `documentation` (RFC 5737, RFC 3849,
-  RFC 9637), or `reserved`.
+  RFC 9637), or `reserved`. `iocs[].free_text` (for `ip`): `true` when every occurrence of the
+  address is a pattern match in free header text, where a dotted quad can also be a version
+  number or an identifier; `false` when at least 1 occurrence is in a position that states an
+  IP address (a hop's `from_ip`, an address literal `[...]`, a client-address header such as
+  `X-Originating-IP`, or a `client-ip=`, `smtp.remote-ip=`, or `smtp.client-ip=` value).
+- `iocs[]` deduplication: an email address compares its domain case-insensitively and its local
+  part exactly (RFC 5321 section 2.4); a hostname compares case-insensitively. Each value is
+  reported as written at its first occurrence.
 
 Raw header bytes 0x80..0xFF: Python's `compat32` parser decodes each such byte, including each
 byte of a valid UTF-8 sequence, as the lone surrogate U+DC80..U+DCFF. JSON Lines output writes
 each as the escape `\udc80`..`\udcff`. A consumer recovers the original bytes with
 `value.encode("utf-8", "surrogateescape")`. Decoded fields, such as RFC 2047 display names, hold
-ordinary characters, written as `\uNNNN` escapes.
+ordinary characters, written as `\uNNNN` escapes. An RFC 2047 encoded word whose charset is
+unknown, or whose bytes are not valid in its charset, is kept as written; no character is
+substituted.
 
 ## Tests
 
 ```sh
-uv run pytest                                            # unit tests; corpus tests skipped
+uv sync                                                  # create .venv with mailhdr and pytest
+uv run pytest                                            # unit and vector tests; corpus tests skipped
+scripts/fetch-corpora.sh                                 # download the 4 corpora to ~/mail-corpora
 MAILHDR_CORPUS_DIR=~/mail-corpora uv run pytest -m corpus  # corpus tests only
 ```
+
+`scripts/fetch-corpora.sh` downloads the corpora described under "External corpora" below
+into `$MAILHDR_CORPUS_DIR` (default `~/mail-corpora`), verifies every file against
+`scripts/corpora.sha256`, and extracts the spamassassin archives. It needs `bash`, `curl`,
+`tar` with bzip2 support, `sha256sum`, and `seq`, and downloads 565 files (66,493,717 bytes)
+from `spamassassin.apache.org`, `monkey.org`, and `raw.githubusercontent.com`. A file that
+already exists with a non-zero size is not downloaded again, so an interrupted run can be
+restarted. The script exits with a non-zero status when a download fails or a checksum differs;
+a checksum difference means the upstream file changed (`nazario/phishing-2025` is a
+current-year file that its publisher can extend), and the corpus test counts then no longer
+apply.
 
 ## License
 
 MIT. See `LICENSE`. The third-party files under `tests/fixtures/thirdparty/` keep their upstream
-licenses (Apache-2.0 and PSF License Version 2); see `tests/fixtures/thirdparty/ATTRIBUTION.md`.
+licenses (Apache-2.0, MIT, and PSF License Version 2); see
+`tests/fixtures/thirdparty/ATTRIBUTION.md` and `tests/fixtures/thirdparty/LICENSES/`.
 
 ### Third-party software
 
@@ -205,6 +284,8 @@ clauses. mail-parser is installed as a dependency and is not copied into this re
 | `sample.mbox` | Generated from the 8 synthetic `.eml` files above with the stdlib `mailbox.mbox` class. | MIT (this project) |
 | `thirdparty/mailparser_*.eml` (5 files) | [SpamScope/mail-parser](https://github.com/SpamScope/mail-parser) `tests/mails/`, copied unmodified | Apache-2.0 |
 | `thirdparty/cpython_*.eml` (2 files) | [python/cpython](https://github.com/python/cpython) `Lib/test/test_email/data/`, copied unmodified | PSF License Version 2 |
+| `thirdparty/stalwart_received.json`, `stalwart_date.json`, `stalwart_address.json` | [stalwartlabs/mail-parser](https://github.com/stalwartlabs/mail-parser) `resources/`, copied unmodified: 202 Received values, 84 dates, and 141 address values, each with stalwart's expected parse | MIT (upstream dual Apache-2.0 OR MIT) |
+| `thirdparty/gmime_authentication_results_vectors.tsv` | [jstedfast/gmime](https://github.com/jstedfast/gmime) `tests/data/authentication-results/vectors.tsv`, copied unmodified: 177 Authentication-Results values (inputs from MimeKit), each with GMime's expected parse or rejection | MIT (© .NET Foundation and Contributors) |
 
 ### External corpora (not committed)
 
@@ -214,22 +295,42 @@ unset, and each is skipped when its subdirectory is absent. The corpora are not 
 redistributed: they contain personal data, live malware attachments, and live phishing URLs.
 Read them only through the parser. Do not open them in a mail client or browser.
 
-The corpora were downloaded on 2026-11-27. Sizes are `du -sb` measurements.
+The corpora were downloaded on 2026-11-27. Sizes are `du -sb` measurements of each
+subdirectory. `scripts/fetch-corpora.sh` downloads exactly these files.
 
 | Subdirectory | Source | Files | Size on disk | Messages | License |
 |---|---|---|---|---|---|
 | `spamassassin/` | Apache SpamAssassin public corpus, <https://spamassassin.apache.org/old/publiccorpus/> | `20030228_easy_ham.tar.bz2`, `20030228_easy_ham_2.tar.bz2`, `20030228_hard_ham.tar.bz2`, `20030228_spam.tar.bz2`, `20030228_spam_2.tar.bz2` (6,963,337 bytes compressed), extracted in place | 40,421,796 bytes (archives plus extracted files) | 6,047 | Apache SpamAssassin public corpus terms (see `readme.html` at the source URL) |
 | `nazario/` | Jose Nazario phishing corpus, <https://monkey.org/~jose/phishing/> | `phishing-2024`, `phishing-2025`, `20051114.mbox` (mbox format), plus the corpus `LICENSE.txt` | 38,317,992 bytes | 1,322 | CC BY 4.0 |
-| `phishing_pot/` | [rf-peixoto/phishing_pot](https://github.com/rf-peixoto/phishing_pot), directory `email/` | The 500 highest-numbered files, `sample-12365.eml` through `sample-12864.eml`, plus the repository `LICENSE` | 21,002,545 bytes | 500 | CC BY-NC 4.0 |
+| `phishing_pot/` | [rf-peixoto/phishing_pot](https://github.com/rf-peixoto/phishing_pot), directory `email/` at commit `78be141545ed9e56eefb857808ac78e83eb81b81` | The 500 highest-numbered files at that commit, `sample-12365.eml` through `sample-12864.eml`, plus the repository `LICENSE` | 21,002,545 bytes | 500 | CC BY-NC 4.0 |
+| `hunny/` | Hunny Software MIME samples, as copied into [stalwartlabs/mail-parser](https://github.com/stalwartlabs/mail-parser) `resources/eml/legacy/` (commit `267239755e5a7a60c2a0c6eecb18c71dffbe7e95`). The original `samples.zip` page at hunnysoft.com returns HTTP 404. | The 54 `.eml` files (`000.eml` through `053.eml`) plus `COPYING`; stalwart's `.json` expected-result files are not fetched | 226,727 bytes | 54 | Copyright © 2010 Hunny Software, Inc.; no license stated (`COPYING`) |
 
 Each corpus test runs the full analysis over every message in its subdirectory. The corpus
-license files, the spamassassin `.tar.bz2` archives, and the spamassassin `cmds` files are
-excluded. Each test asserts:
+license files (`LICENSE`, `LICENSE.txt`, `COPYING`), the spamassassin `.tar.bz2` archives, and
+the spamassassin `cmds` files are excluded. Each test asserts 0 unhandled exceptions, and that
+the message count, the Received header count, and the parsed-hop count (hops without the
+`received_unparsed` parse error) equal the counts in `docs/evaluation.md`:
 
-- 0 unhandled exceptions,
-- the message count in the table above,
-- a Received parse rate (hops without the `received_unparsed` parse error / Received headers),
-  rounded to 4 decimal places, at or above the mail-parser 4.12.0 rate in `docs/evaluation.md`:
-  spamassassin 0.9997, nazario 0.9995, phishing_pot 1.0000.
+| Corpus | Messages | Received headers | Parsed hops |
+|---|---|---|---|
+| spamassassin | 6,047 | 32,588 | 32,577 |
+| nazario | 1,322 | 3,947 | 3,945 |
+| phishing_pot | 500 | 2,117 | 2,117 |
+| hunny | 54 | 0 | 0 |
+
+### Parser test vectors (`tests/test_vectors.py`)
+
+The stalwart and GMime vector files above run in the default test suite. Their expected values
+record what the upstream parser returns, not a reference for correct parsing: stalwart's are
+snapshots of stalwart's own output, and some of them are not the value the header states (for
+example month 13). Where `mailhdr` and an expected value differ, `mailhdr` follows the RFCs.
+
+For each set, 1 test asserts that every input is processed without an exception, and 1 test
+counts the inputs on which `mailhdr` gives the same value as the expected value and asserts that
+the count equals the count recorded on 2026-11-27, so a change in parsing behavior on these
+inputs fails the test until the recorded count is updated. The compared fields are the Received
+`by` host, from IP, and date; the date; the list of mailbox addresses; and the
+Authentication-Results method and result pairs. `docs/evaluation.md` lists the counts and
+classifies every disagreement as an upstream error, a different rule, or a `mailhdr` gap.
 
 `docs/evaluation.md` records the base-library evaluation and the parse results for each corpus.

@@ -17,7 +17,9 @@ def test_report_asdict():
 def test_report_has_no_verdict_fields():
     assert {f.name for f in fields(Report)} == {
         "source",
-        "message_id",
+        "message_ids",
+        "mbox_from_line",
+        "mbox_offset",
         "hops",
         "auth",
         "dkim",
@@ -25,3 +27,14 @@ def test_report_has_no_verdict_fields():
         "iocs",
         "headers_raw",
     }
+
+
+def test_message_ids_comments_removed_and_all_kept():
+    from mailhdr.analyze import message_ids
+
+    headers = [
+        ("Message-ID", "<a@example.org> (added by postmaster@example.org)"),
+        ("Subject", "x"),
+        ("Message-ID", " <b@example.org>"),
+    ]
+    assert message_ids(headers) == ["<a@example.org>", "<b@example.org>"]

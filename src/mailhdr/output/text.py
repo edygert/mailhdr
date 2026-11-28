@@ -98,7 +98,7 @@ def _hop_lines(hops: Sequence[Hop]) -> list[str]:
             _s(h.from_rdns),
             _s(h.by_host),
             _s(h.with_proto),
-            "yes" if h.tls else "no",
+            EMPTY if h.tls is None else ("yes" if h.tls else "no"),
         ]
         for h in hops
     ]
@@ -121,18 +121,30 @@ def _auth_details(r: AuthResult) -> str:
     if r.reason is not None:
         parts.append(f'reason="{r.reason}"')
     parts += [f"{k}={v}" for k, v in r.properties.items()]
+    parts += [f"{k}=AMBIGUOUS[{' | '.join(v)}]" for k, v in r.duplicate_properties.items()]
     return " ".join(parts)
+
+
+def _method(r: AuthResult) -> str:
+    return f"{r.method}/{r.method_version}" if r.method_version else r.method
 
 
 def _auth_lines(auth: Sequence[AuthResult]) -> list[str]:
     if not auth:
         return ["Authentication results: none recorded"]
     rows = [
-        [_s(r.source_header), _s(r.recorded_by), _s(r.method), _s(r.result), _s(_auth_details(r))]
+        [
+            _s(r.source_header),
+            _s(r.recorded_by),
+            _s(_method(r)),
+            _s(r.result),
+            "yes" if r.lenient else "no",
+            _s(_auth_details(r)),
+        ]
         for r in auth
     ]
     lines = [f"Authentication results: {len(auth)} (as recorded in the headers; not verified)"]
-    lines += table(["Header", "Recorded by", "Method", "Result", "Details"], rows)
+    lines += table(["Header", "Recorded by", "Method", "Result", "Lenient", "Details"], rows)
     return lines
 
 
@@ -146,15 +158,19 @@ def _dkim_lines(dkim: Sequence[DkimSig]) -> list[str]:
             _s(d.algorithm),
             format_time(d.signed_at),
             format_time(d.expires_at),
-            "yes" if d.from_signed else "no",
+            EMPTY if d.from_signed is None else ("yes" if d.from_signed else "no"),
+            "yes" if d.lenient else "no",
             _s(":".join(d.signed_headers)),
         ]
         for d in dkim
     ]
     lines = [f"DKIM signatures: {len(dkim)} (not verified)"]
     lines += table(
-        ["d=", "s=", "a=", "t= (UTC)", "x= (UTC)", "From signed", "h="], rows
+        ["d=", "s=", "a=", "t= (UTC)", "x= (UTC)", "From signed", "Lenient", "h="], rows
     )
+    for n, d in enumerate(dkim, start=1):
+        for tag, values in d.duplicate_tags.items():
+            lines.append(f"  signature {n} ambiguous tag {_s(tag)}=: {' | '.join(map(_s, values))}")
     return lines
 
 
@@ -182,17 +198,38 @@ def _ioc_lines(report: Report) -> list[str]:
     if not report.iocs:
         return ["IOCs: none"]
     rows = [
-        [_s(i.type), _s(i.value), _s(i.ip_class), _s(i.source_header)] for i in report.iocs
+        [
+            _s(i.type),
+            _s(i.value),
+            _s(i.ip_class),
+            ("yes" if i.free_text else "no") if i.type == "ip" else EMPTY,
+            _s(i.source_header),
+        ]
+        for i in report.iocs
     ]
     lines = [f"IOCs: {len(report.iocs)}"]
-    lines += table(["Type", "Value", "IP class", "First header"], rows)
+    lines += table(["Type", "Value", "IP class", "Free text", "First header"], rows)
+    return lines
+
+
+def _header_lines(report: Report) -> list[str]:
+    lines = [f"== {_s(report.source)}"]
+    if report.mbox_from_line is not None:
+        lines.append(f"mbox separator at byte {report.mbox_offset}: {_s(report.mbox_from_line)}")
+    if not report.message_ids:
+        lines.append(f"Message-ID: {EMPTY}")
+    elif len(report.message_ids) == 1:
+        lines.append(f"Message-ID: {_s(report.message_ids[0])}")
+    else:
+        lines.append(f"Message-ID: AMBIGUOUS, {len(report.message_ids)} headers:")
+        lines += [f"  {_s(m)}" for m in report.message_ids]
     return lines
 
 
 def format_report(report: Report) -> str:
     """The text section for 1 report, ending in a newline."""
     blocks = [
-        [f"== {_s(report.source)}", f"Message-ID: {_s(report.message_id)}"],
+        _header_lines(report),
         _hop_lines(report.hops),
         _auth_lines(report.auth),
         _dkim_lines(report.dkim),

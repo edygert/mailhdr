@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from mailparser import MailParser
 
+from mailhdr._tokens import strip_comments, unfold
 from mailhdr.addresses import addresses_from_headers
 from mailhdr.auth import auth_from_headers
 from mailhdr.hops import hops_from_parsed
@@ -11,17 +12,35 @@ from mailhdr.iocs import extract_iocs
 from mailhdr.model import Report
 
 
-def analyze(source: str, parsed: MailParser) -> Report:
+def message_ids(headers: list[tuple[str, str]]) -> list[str]:
+    """The value of every ``Message-ID`` header, in file order, with comments removed."""
+    out = []
+    for name, value in headers:
+        if name.strip().lower() == "message-id":
+            if text := strip_comments(unfold(value)):
+                out.append(text)
+    return out
+
+
+def analyze(
+    source: str,
+    parsed: MailParser,
+    mbox_from_line: str | None = None,
+    mbox_offset: int | None = None,
+) -> Report:
     """Build the ``Report`` for ``parsed``: hops, recorded auth results, addresses, and IOCs.
 
     ``headers_raw`` holds the (name, raw value) pairs from ``Message.raw_items()`` in file order.
+    ``mbox_from_line`` and ``mbox_offset`` identify the mbox separator of the message.
     """
     headers = [(name, str(value)) for name, value in parsed.message.raw_items()]
     hops = hops_from_parsed(parsed)
     auth, dkim = auth_from_headers(headers)
     return Report(
         source=source,
-        message_id=parsed.message_id or None,
+        message_ids=message_ids(headers),
+        mbox_from_line=mbox_from_line,
+        mbox_offset=mbox_offset,
         hops=hops,
         auth=auth,
         dkim=dkim,

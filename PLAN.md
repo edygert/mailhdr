@@ -397,3 +397,103 @@ Results (2026-11-27):
 | spamassassin | 6,047 | 32,588 | 32,577 | 0.9997 | 0.9997 |
 | nazario | 1,322 | 3,947 | 3,945 | 0.9995 | 0.9995 |
 | phishing_pot | 500 | 2,117 | 2,117 | 1.0000 | 1.0000 |
+
+## Phase 7: Third-party parser vectors and the hunny corpus
+Read first: `PLAN.md`, `docs/evaluation.md`, `tests/test_corpus.py`.
+- [x] Copy, unmodified, into `tests/fixtures/thirdparty/`: stalwartlabs/mail-parser
+      `resources/received.json`, `date.json`, `address.json` (commit
+      `267239755e5a7a60c2a0c6eecb18c71dffbe7e95`, used under MIT) and GMime
+      `tests/data/authentication-results/vectors.tsv` (commit
+      `2e7d42c5c6cb0e7e6acab4df0787a06acde36b08`, MIT, MimeKit inputs). Add both MIT license
+      texts under `tests/fixtures/thirdparty/LICENSES/`, and the files, commits, and SHA-256
+      sums to `ATTRIBUTION.md`.
+- [x] `tests/test_vectors.py`: for each of the 4 sets, assert 0 exceptions over every input, and
+      an agreement count with the upstream expectation at or above the count measured on
+      2026-11-27.
+- [x] Fetch the 54 Hunny Software `.eml` files and `COPYING` from stalwart
+      `resources/eml/legacy/` (same commit) into `$MAILHDR_CORPUS_DIR/hunny/` (not committed).
+      Add `hunny` (54 messages) to `tests/test_corpus.py`, and `COPYING` to its exclusions.
+- [x] Record the vector agreement counts, the disagreement classes, and the hunny results in
+      `docs/evaluation.md`; add the vector files and the hunny corpus to `README.md`.
+- **Status: complete (2026-11-27).** `uv run pytest`: 150 passed, 4 skipped (also under
+  `unshare -rn`); with `MAILHDR_CORPUS_DIR=~/mail-corpora`: 154 passed. The vectors expose 3
+  `mailhdr` errors, recorded in `docs/evaluation.md` and not fixed in this phase: the first
+  mailbox of each group is lost when a value has more than one group (9 vectors), a value with
+  only a display name yields an `Address.address` without `@` (8 vectors), and a 2-digit year
+  below 69 is read as 20yy instead of the RFC 5322 section 4.3 rule (1 vector).
+- **Exit criteria:** `uv run pytest` passes.
+
+## Phase 8: Fix the parse errors found by the vectors
+Read first: `PLAN.md`, `docs/evaluation.md` ("Parser test vectors"), `src/mailhdr/addresses.py`,
+`src/mailhdr/hops.py`.
+- [x] `addresses.py`: remove a leading group display name (`one:`, `"List 1":`) from each
+      fallback segment, so that every member of a value with more than 1 group is recorded.
+- [x] `addresses.py`: record no address without `@`. When strict `getaddresses` returns an entry
+      without `@` (`('', 'John')` for `John Doe`), pass the value to the fallback parser; a value
+      with no mailbox gives `address = None`.
+- [x] `addresses.py`: remove whitespace around `@` and `.` in an unquoted addr-spec
+      (`pete @silly .test` becomes `pete@silly.test`); keep other whitespace as written.
+- [x] `hops.py`: correct a 2- or 3-digit year read by `parsedate_to_datetime` to the RFC 5322
+      section 4.3 rule.
+- [x] Unit tests for each fix; raise `ADDRESS_AGREE` in `tests/test_vectors.py` to 115; update the
+      vector and corpus address figures in `docs/evaluation.md`.
+- **Status: complete (2026-11-27).** `uv run pytest`: 158 passed, 4 skipped. Address vector
+  agreement 115 of 141 (16 vectors gained, 4 bare-word vectors lost, 1 gained by the whitespace
+  fix). Date vector agreement stays 43 of 71: `1 Jul 50` now agrees and `1 Jul 121` now
+  disagrees, because stalwart keeps the year 121. Corpus address changes: no-mailbox values
+  322 → 339 (Return-Path `MAILER-DAEMON` and other values without `@`), `lenient` objects
+  292 → 297. No corpus Received date has a 2-digit year of 50–99 or a 3-digit year.
+- **Exit criteria:** `uv run pytest` passes.
+
+## Phase 9: RFC interpretation only; flag RFC-invalid values
+Read first: `PLAN.md`, `docs/evaluation.md`, `src/mailhdr/hops.py`, `src/mailhdr/auth.py`,
+`src/mailhdr/addresses.py`.
+
+Rule (2026-11-27): a field gets the meaning the RFCs define; a value with no clear meaning gets no
+interpreted value; RFC-invalid input that is still recorded is flagged (`lenient`,
+`parse_errors`), and the raw text is kept.
+- [x] Dates: an invalid numeric zone (`+5`, `-400`) and an unknown zone name (`CEST`, military
+      letters) keep the wall-clock time with no offset (`received_date_invalid_zone`,
+      `received_date_unknown_zone`); a date that is not RFC 5322 syntax is flagged
+      `received_date_nonstandard`; a 12-hour time and a colon offset are rewritten to RFC 5322
+      form; mail-parser's `date_utc` is used only for an RFC offset or no zone.
+- [x] Addresses: an address that is not an RFC 5322 addr-spec goes to the flagged fallback; a
+      value with an unclosed quoted string or comment gives no mailbox; the fallback records no
+      display name when a segment yields no mailbox.
+- [x] Authentication-Results: `AuthResult.lenient` for values that are not RFC 8601 syntax; CFWS
+      around `/`, `.`, `=`; an `i=N` first segment is not a result; `recorded_by` only for an
+      RFC 2045 value in the authserv-id position.
+- [x] `tests/test_vectors.py` asserts exact agreement counts; `tests/test_corpus.py` asserts
+      exact message, Received header, and parsed-hop counts.
+- [x] `scripts/fetch-corpora.sh` and `scripts/corpora.sha256` (565 files) download and verify
+      the 4 corpora.
+- **Status: complete (2026-11-28).**
+
+## Phase 10: Forensic-correctness audit fixes
+Read first: `PLAN.md`, `docs/evaluation.md`.
+
+An audit of every reported field (2026-11-28) found 19 cases where a field reported an unknown
+value as known, a value the header does not state, or lost or merged data. Fixes:
+- [x] `Hop.raw` from `Message.raw_items()` (mail-parser's `received_raw` replaces 8-bit bytes
+      with U+FFFD).
+- [x] `received_date_weekday_mismatch` for a weekday that contradicts the date (RFC 5322
+      section 3.3); `delay_s` is null next to such a hop.
+- [x] `Hop.tls`: true (stated), false (`TLS-CIPHER: <none>`), null (not stated, or both);
+      `Hop.tls_evidence`; TLS only from explicit protocol or cipher statements.
+- [x] `Hop.from_rdns` keeps `unknown` as written; `Hop.from_comments`; the unparsed-hop date is
+      the text after the last `;` outside comments; `received_from_ip_nonstandard`.
+- [x] Received-SPF `recorded_by` only from `receiver=`; ARC-Seal `recorded_by` null.
+- [x] Duplicate DKIM and ARC-Seal tags and duplicate Authentication-Results properties are
+      reported as ambiguous (`duplicate_tags`, `duplicate_properties`, `DkimSig.lenient`); the
+      method version is kept (`method_version`); `DkimSig.from_signed` is null without `h=`.
+- [x] RFC 2047 decoding keeps an encoded word with an unknown charset or invalid bytes as
+      written.
+- [x] IOCs: `key=` removed only for RFC 8601 and RFC 7208 keys; `Ioc.free_text` for IPs found
+      only in free text; email local parts compared exactly; IDN top-level domains and domain
+      literals extracted; each hop's `from_ip` added.
+- [x] `Report.message_ids` (every Message-ID, comments removed) replaces `message_id`;
+      `Report.mbox_from_line` and `Report.mbox_offset` record each mbox split.
+- **Status: complete (2026-11-28).** `uv run pytest`: 196 passed, 4 skipped (also under
+  `unshare -rn`); with `MAILHDR_CORPUS_DIR=~/mail-corpora`: 200 passed. Figures in
+  `docs/evaluation.md`.
+- **Exit criteria:** `uv run pytest` passes.

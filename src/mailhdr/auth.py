@@ -14,23 +14,28 @@ Header fields
   first segment contains ``=`` has no authserv-id (Exchange Online writes this form) and its
   results get ``recorded_by = None``. Key=value pairs that are neither ``reason`` nor
   ``ptype.property`` (for example Exchange Online's ``action=none``) are kept in ``properties``.
+  The method version (``dkim/1``) is kept in ``method_version``. A value that is not RFC 8601
+  syntax gives results with ``lenient = True`` (``is_rfc8601``).
 - ``ARC-Authentication-Results`` (RFC 8617 section 4.1.1): ``i=N;`` followed by the
   Authentication-Results syntax. ``N`` is stored in ``arc_instance``.
 - ``ARC-Seal`` (RFC 8617 section 4.1.3): a DKIM-style tag list. One ``AuthResult`` per header with
   ``method = "arc-seal"``, ``result`` = the ``cv=`` value, and the ``i``, ``a``, ``t``, ``d``, and
-  ``s`` tags in ``properties``. ``recorded_by`` is the authserv-id of the
-  ``ARC-Authentication-Results`` header with the same instance number, because RFC 8617 requires
-  each ARC set to be added by 1 ADMD.
+  ``s`` tags in ``properties``. ``recorded_by`` is None: the seal states its signing domain in
+  ``d=`` and no authserv-id.
 - ``Received-SPF`` (RFC 7208 section 9.1): ``result [(comment)] [key=value; ...]``. One
   ``AuthResult`` with ``method = "spf"``; the keys (``client-ip``, ``envelope-from``, ``helo``,
   ``receiver``, ``identity``, ``mechanism``, ``problem``, and any other key) are stored in
-  ``properties`` with lowercased names. ``recorded_by`` is the ``receiver`` key. When it is absent,
-  the host name before ``:`` at the start of the comment is used, the form RFC 7208 section 9.1
-  shows in its examples (``(mybox.example.org: domain of ...)``).
+  ``properties`` with lowercased names. ``recorded_by`` is the ``receiver`` key, else None; the
+  comment is free text and no host name is read from it.
 - ``DKIM-Signature`` (RFC 6376 section 3.5): a tag list without comments. All tags are kept in
   ``DkimSig.tags``; whitespace is removed from the ``b``, ``bh``, and ``h`` values, where RFC 6376
   section 3.2 says folding whitespace is ignored. ``t=`` and ``x=`` are converted to UTC
-  datetimes. ``from_signed`` is False when ``from`` is absent from ``h=``.
+  datetimes. ``from_signed`` is False when ``from`` is absent from ``h=``, and None when ``h=``
+  is absent or ambiguous.
+
+A key or tag that occurs more than once with different values is ambiguous: it is reported only
+in ``duplicate_properties`` / ``duplicate_tags``, and the field derived from it is None. A
+duplicated tag name makes an ARC-Seal or DKIM-Signature ``lenient`` (RFC 6376 section 3.2).
 
 Method names, results, and property names are lowercased (RFC 8601 section 2.2 states they are
 case-insensitive). Property values keep their case; a quoted-string value is unquoted.
@@ -41,21 +46,25 @@ RFC 8601 does not permit encoded words in Authentication-Results, but 60 of the 
 phishing_pot corpus messages carry an Authentication-Results value that is entirely
 ``=?utf-8?B?...?=`` encoded words. When an ``Authentication-Results``,
 ``ARC-Authentication-Results``, or ``Received-SPF`` value contains an encoded word, it is decoded
-with ``email.header.decode_header`` (undecodable bytes become U+FFFD) before parsing, and each
-resulting ``AuthResult.raw`` holds the complete original (encoded) header value instead of 1
-decoded segment, so that evidence is never decoded text.
+with ``decode_encoded_words`` before parsing, and each resulting ``AuthResult.raw`` holds the
+complete original (encoded) header value instead of 1 decoded segment, so that evidence is never
+decoded text. An encoded word with an unknown charset, or with bytes that are not valid in its
+charset, is kept as written; no character is substituted.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import quopri
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from email.header import decode_header
+from typing import NamedTuple
 
 from mailparser import MailParser
 
-from mailhdr._tokens import extract_comments, split_top_level, strip_comments, unfold
+from mailhdr._tokens import is_terminated, split_top_level, strip_comments, unfold
 from mailhdr.model import AuthResult, DkimSig
 
 AUTHENTICATION_RESULTS = "Authentication-Results"
@@ -73,33 +82,91 @@ _KV_RE = re.compile(
 )
 _QUOTED_PAIR_RE = re.compile(r"\\(.)")
 _ARC_INSTANCE_RE = re.compile(r"^\s*i\s*=\s*(\d+)\s*$", re.IGNORECASE)
-_COMMENT_HOST_RE = re.compile(r"^\s*([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)\.?:\s")
 _WS_RE = re.compile(r"\s+")
 _NO_WS_TAGS = frozenset({"b", "bh", "h"})
 _ENCODED_WORD_RE = re.compile(r"=\?[^?\s]+\?[BbQq]\?[^?\s]*\?=")
+_ENCODED_WORD_FULL_RE = re.compile(r"=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=")
+
+# RFC 8601 section 2.2 syntax, matched against a value after comments are removed and
+# whitespace is collapsed to 1 space (so " ?" stands for optional CFWS).
+_TOKEN = r'[^\x00-\x20\x7f()<>@,;:\\"/\[\]?=]+'  # RFC 2045 token
+_QSTRING = r'"(?:[^"\\]|\\.)*"'
+_VALUE = rf"(?:{_TOKEN}|{_QSTRING})"  # RFC 2045 value
+_KEYWORD = r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"  # RFC 5321 Keyword (ldh-str)
+_DOT_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+_DOMAIN_NAME = rf"{_KEYWORD}(?:\.{_KEYWORD})+"  # RFC 6376 domain-name
+_PVALUE = rf"(?:(?:(?:{_DOT_ATOM}|{_QSTRING})?@)?{_DOMAIN_NAME}|{_VALUE})"
+_METHODSPEC = rf"{_KEYWORD}(?: ?/ ?\d+)? ?= ?{_KEYWORD}"
+_REASONSPEC = rf"reason ?= ?{_VALUE}"
+_PROPSPEC = rf"{_KEYWORD} ?\. ?{_KEYWORD} ?= ?{_PVALUE}"
+_RESINFO = rf" ?; ?{_METHODSPEC}(?: {_REASONSPEC})?(?: {_PROPSPEC})*"
+_AUTHSERV_ID_RE = re.compile(rf"^({_VALUE})(?: \d+)?$")
+_RFC8601_RE = re.compile(
+    rf"^{_VALUE}(?: \d+)?(?: ?; ?none|(?:{_RESINFO})+)$", re.IGNORECASE
+)
+# Whitespace that RFC 8601 permits around "/" in a method and around "." in a property
+# (left after comment removal): "dkim / 1 = fail" becomes "dkim/1 = fail".
+_METHOD_WSP_RE = re.compile(r"([A-Za-z0-9-]+) ?([/.]) ?([A-Za-z0-9-]+)(?= ?=)")
+_QUOTED_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
+def is_rfc8601(value: str) -> bool:
+    """True when ``value`` is RFC 8601 section 2.2 ``Authentication-Results`` syntax."""
+    if _ENCODED_WORD_RE.search(value) or not is_terminated(value):
+        return False
+    return _RFC8601_RE.match(strip_comments(unfold(value))) is not None
+
+
+def _join_method_wsp(text: str) -> str:
+    """Remove the whitespace around ``/`` and ``.`` before ``=``, outside quoted strings."""
+    out, pos = [], 0
+    for m in _QUOTED_RE.finditer(text):
+        out.append(_METHOD_WSP_RE.sub(r"\1\2\3", text[pos : m.start()]))
+        out.append(m.group())
+        pos = m.end()
+    out.append(_METHOD_WSP_RE.sub(r"\1\2\3", text[pos:]))
+    return "".join(out)
+
+
+def _decode_word(m: re.Match[str]) -> str | None:
+    """Decode 1 RFC 2047 encoded word; None when its charset is unknown or its bytes are not
+    valid in that charset (no character is substituted)."""
+    charset, encoding, text = m.group(1), m.group(2), m.group(3)
+    charset = charset.split("*", 1)[0]  # RFC 2231 section 5 language suffix: "utf-8*en"
+    try:
+        if encoding in "Bb":
+            data = base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
+        else:
+            data = quopri.decodestring(text.encode("ascii"), header=True)
+        return data.decode(charset)
+    except (ValueError, LookupError, UnicodeError, binascii.Error):
+        return None
 
 
 def decode_encoded_words(value: str) -> str | None:
     """Decode the RFC 2047 encoded words in ``value``; None when it contains none.
 
-    Unknown charsets are decoded as UTF-8, and undecodable bytes become U+FFFD.
+    Each encoded word is decoded with its stated charset. A word whose charset is unknown, or
+    whose bytes are not valid in that charset, is kept as written, so no character is
+    substituted or guessed. Whitespace between 2 adjacent decoded words is removed (RFC 2047
+    section 6.2). Text outside encoded words, including raw 8-bit bytes, is kept unchanged.
     """
     if _ENCODED_WORD_RE.search(value) is None:
         return None
-    try:
-        parts = decode_header(unfold(value))
-    except Exception:  # email.errors.HeaderParseError and binascii.Error subclasses
-        return None
+    value = unfold(value)
     out: list[str] = []
-    for part, charset in parts:
-        if isinstance(part, str):
-            out.append(part)
-            continue
-        try:
-            # decode_header returns unencoded text as raw-unicode-escape bytes with charset None.
-            out.append(part.decode(charset or "raw-unicode-escape", errors="replace"))
-        except LookupError:
-            out.append(part.decode("utf-8", errors="replace"))
+    pos = 0
+    previous_decoded = False
+    for m in _ENCODED_WORD_FULL_RE.finditer(value):
+        between = value[pos : m.start()]
+        decoded = _decode_word(m)
+        if previous_decoded and decoded is not None and between.strip() == "":
+            between = ""
+        out.append(between)
+        out.append(decoded if decoded is not None else m.group(0))
+        previous_decoded = decoded is not None
+        pos = m.end()
+    out.append(value[pos:])
     return "".join(out)
 
 
@@ -125,11 +192,12 @@ def _resinfo(
 
     ``raw`` replaces the segment text in ``AuthResult.raw`` (used for RFC 2047-decoded headers).
     """
-    pairs = _pairs(strip_comments(unfold(segment)))
+    pairs = _pairs(_join_method_wsp(strip_comments(unfold(segment))))
     if not pairs:
         return None
     method, result = pairs[0]
-    method = method.split("/", 1)[0].lower()
+    method, _, version = method.partition("/")
+    method = method.lower()
     if not method:
         return None
     ar = AuthResult(
@@ -138,24 +206,47 @@ def _resinfo(
         result=result.lower(),
         raw=segment.strip() if raw is None else raw,
         recorded_by=recorded_by,
+        method_version=version or None,
         arc_instance=arc_instance,
     )
-    for key, value in pairs[1:]:
-        key = key.lower()
-        if key == "reason" and ar.reason is None:
-            ar.reason = value
-        else:
-            ar.properties.setdefault(key, value)
+    properties = _assign_pairs(pairs[1:], ar)
+    ar.reason = properties.pop("reason", None)
+    ar.properties = properties
     return ar
 
 
+def _assign_pairs(pairs: Iterable[tuple[str, str]], ar: AuthResult) -> dict[str, str]:
+    """Return ``{key: value}`` for ``pairs`` (keys lowercased).
+
+    A key that occurs more than once with different values is ambiguous: it is left out of the
+    result and all its values are stored in ``ar.duplicate_properties``.
+    """
+    values: dict[str, list[str]] = {}
+    for key, value in pairs:
+        values.setdefault(key.lower(), []).append(value)
+    out: dict[str, str] = {}
+    for key, found in values.items():
+        if len(set(found)) > 1:
+            ar.duplicate_properties[key] = found
+        else:
+            out[key] = found[0]
+    return out
+
+
 def _split_authserv_id(segments: list[str]) -> tuple[str | None, list[str]]:
-    """Return (authserv-id, result segments). A first segment containing ``=`` is a result."""
+    """Return (authserv-id, result segments). A first segment containing ``=`` is a result.
+
+    The authserv-id is read when the first segment is an RFC 2045 ``value`` (a token or a quoted
+    string) followed by an optional RFC 8601 version number, else it is None:
+    ``Authentication-Results: lists.example.com`` (the field name written into the value) names
+    no authserv-id in the RFC 8601 position.
+    """
     first = strip_comments(unfold(segments[0]))
     if "=" in first:
         return None, segments
-    words = first.split()
-    return (_unquote(words[0]) if words else None), segments[1:]
+    if (m := _AUTHSERV_ID_RE.match(first)) is None:
+        return None, segments[1:]
+    return _unquote(m.group(1)), segments[1:]
 
 
 def _split_arc_instance(value: str) -> tuple[int | None, str, str | None]:
@@ -198,16 +289,30 @@ def parse_authentication_results(
     ``raw``, when given, is stored as every result's ``AuthResult.raw``. When ``value`` contains
     RFC 2047 encoded words, it is decoded first and ``raw`` defaults to the original value.
     """
+    lenient = not is_rfc8601(value)
     if (decoded := decode_encoded_words(value)) is not None:
         raw = value.strip() if raw is None else raw
         value = decoded
-    recorded_by, rest = _split_authserv_id(split_top_level(value, ";"))
+    segments = split_top_level(value, ";")
+    if (
+        source_header == AUTHENTICATION_RESULTS
+        and _ARC_INSTANCE_RE.match(strip_comments(unfold(segments[0]))) is not None
+    ):
+        # An "i=N" first segment, the ARC-Authentication-Results instance tag, has no meaning
+        # that RFC 8601 defines for Authentication-Results. It is not a method result, the
+        # value then has no authserv-id in the RFC 8601 position, and nothing is inferred from
+        # the next segment.
+        recorded_by: str | None = None
+        rest = segments[1:]
+    else:
+        recorded_by, rest = _split_authserv_id(segments)
     results: list[AuthResult] = []
     for segment in rest:
         if strip_comments(unfold(segment)).lower() == "none":
             continue
         ar = _resinfo(segment, source_header, recorded_by, arc_instance, raw)
         if ar is not None:
+            ar.lenient = lenient
             results.append(ar)
     return results
 
@@ -215,16 +320,28 @@ def parse_authentication_results(
 def parse_arc_authentication_results(value: str) -> list[AuthResult]:
     """Parse an ``ARC-Authentication-Results`` value: ``i=N;`` then the AR syntax."""
     instance, body, raw = _split_arc_instance(value)
-    return parse_authentication_results(body, ARC_AUTHENTICATION_RESULTS, instance, raw=raw)
+    results = parse_authentication_results(body, ARC_AUTHENTICATION_RESULTS, instance, raw=raw)
+    if raw is not None:  # the value held RFC 2047 encoded words, decoded before parsing
+        for ar in results:
+            ar.lenient = True
+    return results
 
 
-def parse_tag_list(value: str) -> dict[str, str]:
+class TagList(NamedTuple):
+    tags: dict[str, str]  # tags whose value is not ambiguous
+    duplicate_tags: dict[str, list[str]]  # tags that occur more than once with different values
+    has_duplicates: bool  # a tag name occurs more than once (RFC 6376 section 3.2: invalid)
+
+
+def parse_tag_list(value: str) -> TagList:
     """Parse a DKIM-style ``tag=value; ...`` list (RFC 6376 section 3.2).
 
-    Tag names are lowercased. The first occurrence of a duplicated tag is kept. Whitespace is
-    removed from the ``b``, ``bh``, and ``h`` values and trimmed from the ends of other values.
+    Tag names are lowercased. Whitespace is removed from the ``b``, ``bh``, and ``h`` values and
+    trimmed from the ends of other values. RFC 6376 section 3.2 makes a tag list with a
+    duplicated tag name invalid; a tag whose occurrences have different values is ambiguous and
+    is returned only in ``duplicate_tags``.
     """
-    tags: dict[str, str] = {}
+    values: dict[str, list[str]] = {}
     for segment in unfold(value).split(";"):
         name, sep, tag_value = segment.partition("=")
         name = name.strip().lower()
@@ -233,8 +350,10 @@ def parse_tag_list(value: str) -> dict[str, str]:
         tag_value = tag_value.strip()
         if name in _NO_WS_TAGS:
             tag_value = _WS_RE.sub("", tag_value)
-        tags.setdefault(name, tag_value)
-    return tags
+        values.setdefault(name, []).append(tag_value)
+    tags = {name: found[0] for name, found in values.items() if len(set(found)) == 1}
+    duplicates = {name: found for name, found in values.items() if len(set(found)) > 1}
+    return TagList(tags, duplicates, any(len(found) > 1 for found in values.values()))
 
 
 def _int(text: str | None) -> int | None:
@@ -257,23 +376,36 @@ def _epoch(text: str | None) -> datetime | None:
 
 
 def parse_arc_seal(value: str) -> AuthResult | None:
-    """Parse an ``ARC-Seal`` value. Returns None when it has no ``cv=`` tag."""
-    tags = parse_tag_list(value)
-    cv = tags.get("cv")
-    if cv is None:
+    """Parse an ``ARC-Seal`` value. Returns None when it has no ``cv=`` tag.
+
+    ``recorded_by`` is None: the seal names its signing domain in ``d=`` (kept in
+    ``properties``) and no authserv-id. ``result`` is None when ``cv=`` occurs with different
+    values; ``lenient`` is True when any tag name occurs more than once.
+    """
+    parsed = parse_tag_list(value)
+    tags = parsed.tags
+    if "cv" not in tags and "cv" not in parsed.duplicate_tags:
         return None
+    cv = tags.get("cv")
     return AuthResult(
         source_header=ARC_SEAL,
         method=ARC_SEAL_METHOD,
-        result=cv.lower(),
+        result=cv.lower() if cv is not None else None,
         raw=value.strip(),
         properties={k: tags[k] for k in ("i", "a", "t", "d", "s") if k in tags},
+        duplicate_properties=dict(parsed.duplicate_tags),
         arc_instance=_int(tags.get("i")),
+        lenient=parsed.has_duplicates,
     )
 
 
 def parse_received_spf(value: str) -> AuthResult | None:
-    """Parse a ``Received-SPF`` value. Returns None when it has no result word."""
+    """Parse a ``Received-SPF`` value. Returns None when it has no result word.
+
+    ``recorded_by`` is the ``receiver=`` key (RFC 7208 section 9.1), else None. The comment is
+    free text that RFC 7208 does not structure, so no host name is read from it; it stays in
+    ``raw``.
+    """
     decoded = decode_encoded_words(value)
     unfolded = unfold(value if decoded is None else decoded)
     outside = strip_comments(unfolded)
@@ -285,23 +417,26 @@ def parse_received_spf(value: str) -> AuthResult | None:
         return None
     ar = AuthResult(source_header=RECEIVED_SPF, method="spf", result=result, raw=value.strip())
     rest = words[1] if len(words) > 1 else ""
-    for key, kv_value in _pairs(rest):
-        ar.properties.setdefault(key.lower(), kv_value)
+    ar.properties = _assign_pairs(_pairs(rest), ar)
     ar.recorded_by = ar.properties.get("receiver")
-    if ar.recorded_by is None:
-        comments = extract_comments(unfolded)
-        if comments and (m := _COMMENT_HOST_RE.match(comments[0])) is not None:
-            ar.recorded_by = m.group(1)
     return ar
 
 
 def parse_dkim_signature(value: str) -> DkimSig:
-    """Parse a ``DKIM-Signature`` value. The signature is not verified."""
-    tags = parse_tag_list(value)
-    signed = [h.strip().lower() for h in tags.get("h", "").split(":") if h.strip()]
+    """Parse a ``DKIM-Signature`` value. The signature is not verified.
+
+    A field whose tag is absent or ambiguous (see ``parse_tag_list``) is None; ``from_signed`` is
+    None when ``h=`` is absent or ambiguous.
+    """
+    parsed = parse_tag_list(value)
+    tags = parsed.tags
+    h_value = tags.get("h")
+    signed = [h.strip().lower() for h in (h_value or "").split(":") if h.strip()]
     return DkimSig(
         raw=value.strip(),
         tags=tags,
+        duplicate_tags=parsed.duplicate_tags,
+        lenient=parsed.has_duplicates,
         version=tags.get("v"),
         algorithm=tags.get("a"),
         canonicalization=tags.get("c"),
@@ -311,7 +446,7 @@ def parse_dkim_signature(value: str) -> DkimSig:
         expires_at=_epoch(tags.get("x")),
         signed_headers=signed,
         body_hash=tags.get("bh"),
-        from_signed="from" in signed,
+        from_signed=("from" in signed) if h_value is not None else None,
     )
 
 
@@ -321,31 +456,20 @@ def auth_from_headers(
     """Parse every authentication header in ``headers`` (name, raw value), in file order."""
     results: list[AuthResult] = []
     dkim: list[DkimSig] = []
-    seals: list[AuthResult] = []
-    # Instance number -> authserv-id of the first AAR header with that instance number. Read from
-    # the header itself, because an AAR such as "i=1; mx.example.net" yields no AuthResult.
-    aar_ids: dict[int, str] = {}
     for name, value in headers:
         key = name.strip().lower()
         if key == "authentication-results":
             results.extend(parse_authentication_results(value))
         elif key == "arc-authentication-results":
             results.extend(parse_arc_authentication_results(value))
-            instance, authserv_id = arc_authserv_id(value)
-            if instance is not None and authserv_id is not None:
-                aar_ids.setdefault(instance, authserv_id)
         elif key == "arc-seal":
             if (seal := parse_arc_seal(value)) is not None:
-                seals.append(seal)
                 results.append(seal)
         elif key == "received-spf":
             if (spf := parse_received_spf(value)) is not None:
                 results.append(spf)
         elif key == "dkim-signature":
             dkim.append(parse_dkim_signature(value))
-    for seal in seals:
-        if seal.arc_instance is not None:
-            seal.recorded_by = aar_ids.get(seal.arc_instance)
     return results, dkim
 
 

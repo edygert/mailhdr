@@ -19,7 +19,7 @@ from typing import TextIO
 
 from mailhdr import __version__
 from mailhdr.analyze import analyze
-from mailhdr.loader import LoaderError, MboxSplit, iter_parsed
+from mailhdr.loader import LoaderError, MboxSplit, iter_parsed_sources
 from mailhdr.model import Report
 from mailhdr.output.json_out import write_jsonl
 from mailhdr.output.text import write_text
@@ -76,8 +76,10 @@ class _Run:
     def reports(self) -> Iterator[Report]:
         for path in self.files:
             try:
-                for source_id, _raw, parsed in iter_parsed(path, self.mbox_split):
-                    yield analyze(source_id, parsed)
+                for source, parsed in iter_parsed_sources(path, self.mbox_split):
+                    yield analyze(
+                        source.source_id, parsed, source.mbox_from_line, source.mbox_offset
+                    )
             except LoaderError as exc:
                 print(f"mailhdr: {exc}", file=sys.stderr)
                 self.status = EXIT_ERROR

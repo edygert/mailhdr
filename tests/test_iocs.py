@@ -82,19 +82,24 @@ def test_dedup_per_message_keeps_first_source_and_client_header_first():
         ("Received", "from a.example.org ([192.0.2.55]) by B.Example.net; Tue, 10 Nov 2026"),
         ("Received", "from c.example.org ([192.0.2.55]) by b.example.net; Tue, 10 Nov 2026"),
         ("From", "Bob <Bob@Example.org>"),
-        ("Reply-To", "bob@example.org"),
+        ("Reply-To", "Bob@example.ORG"),
+        ("Cc", "bob@example.org"),
         ("X-Originating-IP", "[192.0.2.55]"),
         ("Message-ID", "<id1@b.example.net>"),
     ]
     iocs = extract_iocs(headers)
-    keys = [(i.type, i.value.lower()) for i in iocs]
+    keys = [(i.type, i.value) for i in iocs]
     assert len(keys) == len(set(keys))
     ips = [i for i in iocs if i.type == IP]
-    assert [(i.value, i.source_header, i.ip_class) for i in ips] == [
-        ("192.0.2.55", "X-Originating-IP", IpClass.DOCUMENTATION)
+    assert [(i.value, i.source_header, i.ip_class, i.free_text) for i in ips] == [
+        ("192.0.2.55", "X-Originating-IP", IpClass.DOCUMENTATION, False)
     ]
+    # The domain compares case-insensitively; the local part (RFC 5321 section 2.4) exactly.
     emails = [i for i in iocs if i.type == EMAIL]
-    assert [(i.value, i.source_header) for i in emails] == [("Bob@Example.org", "From")]
+    assert [(i.value, i.source_header) for i in emails] == [
+        ("Bob@Example.org", "From"),
+        ("bob@example.org", "Cc"),
+    ]
     # Message-ID is a message identifier: its right side is a hostname, not an email address.
     assert ("hostname", "b.example.net") in keys
     assert not any(i.source_header == "Message-ID" and i.type == EMAIL for i in iocs)
@@ -120,3 +125,33 @@ def test_fixture_iocs_include_explicit_headers_and_hops():
     ]
     spoofed = _fixture("spoofed.eml")
     assert not [i for i in spoofed.iocs if i.type == URL]  # the URL is in the body, not a header
+
+
+def test_key_prefix_removed_only_for_rfc_keys():
+    text = ("smtp.mailfrom=a@example.org; envelope-from=b@example.org; "
+            "bounce+7b1d.7419-jose=monkey.example@lists.example.net")
+    assert list(find_emails(text)) == [
+        "a@example.org",
+        "b@example.org",
+        "bounce+7b1d.7419-jose=monkey.example@lists.example.net",
+    ]
+
+
+def test_idn_tld_and_domain_literal_emails():
+    assert list(find_emails("x@example.xn--p1ai y@[192.0.2.7]")) == [
+        "x@example.xn--p1ai",
+        "y@[192.0.2.7]",
+    ]
+
+
+def test_free_text_ip_is_flagged():
+    headers = [
+        ("X-Mailer-Info", "Version 4.2.0.58"),
+        ("Received", "from a.example ([192.0.2.9]) by b.example; Tue, 10 Nov 2026"),
+        ("Received-SPF", "pass client-ip=198.51.100.4;"),
+        ("X-Note", "relay 198.51.100.4 and 203.0.113.5"),
+    ]
+    ips = {i.value: i.free_text for i in extract_iocs(headers) if i.type == IP}
+    # 198.51.100.4 is stated by client-ip=, so its free-text occurrence does not flag it.
+    assert ips == {"4.2.0.58": True, "192.0.2.9": False, "198.51.100.4": False,
+                   "203.0.113.5": True}

@@ -38,10 +38,16 @@ class IpClass(StrEnum):
 class Hop:
     """One Received header, in origin-first order (``index`` 1 is the oldest hop).
 
-    ``timestamp`` is in UTC when the header date carries a zone, and naive when it does not (for
-    example ``MM/DD/YYYY HH:MM:SS``). ``timestamp_raw`` keeps the original date text, including
-    its offset. ``delay_s`` is None when either this hop's or the previous hop's timestamp is
-    missing or naive.
+    ``raw`` is the header value exactly as in the message (from ``Message.raw_items()``).
+    ``from_rdns`` is the value as written, including ``unknown`` (Postfix and qmail write it when
+    the reverse lookup found no name). ``from_comments`` holds the comments of the ``from``
+    clause as written (for example ``may be forged``). ``tls`` is True when the header states
+    TLS, False when it states that no TLS was used (``TLS-CIPHER: <none>``), and None when it
+    states neither or states both; ``tls_evidence`` holds the stating text.
+    ``timestamp`` is in UTC when the header date states an offset or a known zone name, and
+    naive (the wall-clock time as written) otherwise. ``timestamp_raw`` keeps the original date
+    text. ``delay_s`` is None when either this hop's or the previous hop's timestamp is missing,
+    naive, or contradicted by its weekday.
     """
 
     index: int
@@ -49,9 +55,11 @@ class Hop:
     from_helo: str | None = None
     from_rdns: str | None = None
     from_ip: IPAddress | None = None
+    from_comments: list[str] = field(default_factory=list)
     by_host: str | None = None
     with_proto: str | None = None
-    tls: bool = False
+    tls: bool | None = None
+    tls_evidence: str | None = None
     id: str | None = None
     for_addr: str | None = None
     timestamp: datetime | None = None
@@ -65,26 +73,47 @@ class AuthResult:
     """One recorded authentication result. Never verified by this tool.
 
     ``source_header`` is the header the result came from: ``Authentication-Results``,
-    ``ARC-Authentication-Results``, ``ARC-Seal``, or ``Received-SPF``.
+    ``ARC-Authentication-Results``, ``ARC-Seal``, or ``Received-SPF``. ``lenient`` is True when
+    the ``Authentication-Results`` or ``ARC-Authentication-Results`` value the result came from
+    is not RFC 8601 section 2.2 syntax (see ``mailhdr.auth``); it is always False for
+    ``ARC-Seal`` and ``Received-SPF``, whose syntax is not checked.
+
+    ``method_version`` is the RFC 8601 method version (``dkim/1`` gives ``1``). A property key
+    (or ``reason``) that occurs more than once with different values is ambiguous: it is left
+    out of ``properties`` (or ``reason`` is None) and all its values are in
+    ``duplicate_properties``. ``result`` is None when an ``ARC-Seal`` has more than 1 distinct
+    ``cv=`` value.
     """
 
     source_header: str
     method: str
-    result: str
+    result: str | None
     raw: str
     recorded_by: str | None = None
+    method_version: str | None = None
     reason: str | None = None
     properties: dict[str, str] = field(default_factory=dict)
+    duplicate_properties: dict[str, list[str]] = field(default_factory=dict)
     arc_instance: int | None = None
+    lenient: bool = False
     verified: bool = False
 
 
 @dataclass
 class DkimSig:
-    """One parsed DKIM-Signature header. The signature is not verified."""
+    """One parsed DKIM-Signature header. The signature is not verified.
+
+    RFC 6376 section 3.2 makes a tag list with a duplicated tag name invalid. A tag that occurs
+    more than once with different values is ambiguous: it is left out of ``tags``, all its
+    values are in ``duplicate_tags``, and the field derived from it is None. ``lenient`` is True
+    when any tag name occurs more than once. ``from_signed`` is None when ``h=`` is absent or
+    ambiguous.
+    """
 
     raw: str
     tags: dict[str, str] = field(default_factory=dict)
+    duplicate_tags: dict[str, list[str]] = field(default_factory=dict)
+    lenient: bool = False
     version: str | None = None
     algorithm: str | None = None
     canonicalization: str | None = None
@@ -94,7 +123,7 @@ class DkimSig:
     expires_at: datetime | None = None
     signed_headers: list[str] = field(default_factory=list)
     body_hash: str | None = None
-    from_signed: bool = False
+    from_signed: bool | None = None
     verified: bool = False
 
 
@@ -123,20 +152,36 @@ class Address:
 
 @dataclass
 class Ioc:
-    """One indicator extracted from the headers. ``ip_class`` is set only for ``type == "ip"``."""
+    """One indicator extracted from the headers. ``ip_class`` is set only for ``type == "ip"``.
+
+    ``free_text`` is True for an ``ip`` that was found only by pattern in header text, where a
+    dotted quad can also be a version number or an identifier (``Version 4.2.0.58``); it is
+    False when at least 1 occurrence is in a position that states an IP address (a hop's
+    ``from_ip``, an address literal ``[...]``, a client-address header, or a ``client-ip=``,
+    ``smtp.remote-ip=``, or ``smtp.client-ip=`` value). It is always False for other types.
+    """
 
     type: str
     value: str
     source_header: str
     ip_class: IpClass | None = None
+    free_text: bool = False
 
 
 @dataclass
 class Report:
-    """Parsed header data for one message."""
+    """Parsed header data for one message.
+
+    ``message_ids`` holds the value of every ``Message-ID`` header, in file order, with comments
+    removed; more than 1 entry means the message identifier is ambiguous. ``mbox_from_line`` is
+    the mbox separator line as written (without its line ending) and ``mbox_offset`` the byte
+    offset of that line in the input; both are None for a single-message input.
+    """
 
     source: str
-    message_id: str | None = None
+    message_ids: list[str] = field(default_factory=list)
+    mbox_from_line: str | None = None
+    mbox_offset: int | None = None
     hops: list[Hop] = field(default_factory=list)
     auth: list[AuthResult] = field(default_factory=list)
     dkim: list[DkimSig] = field(default_factory=list)

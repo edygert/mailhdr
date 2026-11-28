@@ -32,6 +32,7 @@ import tempfile
 from collections.abc import Iterator
 from enum import StrEnum
 from pathlib import Path
+from typing import NamedTuple
 
 import mailparser
 from mailparser import MailParser
@@ -76,9 +77,18 @@ def is_mbox(data: bytes) -> bool:
     return _is_separator(_lines(data[:65536]), 0)
 
 
-def split_mbox_strict(data: bytes) -> Iterator[bytes]:
-    """Yield the bytes of each message in ``data`` (separator lines excluded)."""
+class MboxMessage(NamedTuple):
+    from_line: bytes  # the separator line, without its line ending
+    offset: int  # byte offset of the separator line in the mbox data
+    raw: bytes  # the message bytes, separator line excluded
+
+
+def split_mbox_strict_lines(data: bytes) -> Iterator[MboxMessage]:
+    """Yield each message in ``data`` with its separator line and the line's byte offset."""
     lines = _lines(data)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
     seps = [i for i in range(len(lines)) if _is_separator(lines, i)]
     for k, start in enumerate(seps):
         end = seps[k + 1] if k + 1 < len(seps) else len(lines)
@@ -86,7 +96,27 @@ def split_mbox_strict(data: bytes) -> Iterator[bytes]:
         # end of file, as mailbox.mbox does.
         if end > start + 1 and lines[end - 1] in _EMPTY_LINES:
             end -= 1
-        yield b"".join(lines[start + 1 : end])
+        yield MboxMessage(
+            lines[start].rstrip(b"\r\n"), offsets[start], b"".join(lines[start + 1 : end])
+        )
+
+
+def split_mbox_strict(data: bytes) -> Iterator[bytes]:
+    """Yield the bytes of each message in ``data`` (separator lines excluded)."""
+    for message in split_mbox_strict_lines(data):
+        yield message.raw
+
+
+def _stdlib_separators(data: bytes) -> list[tuple[bytes, int]]:
+    """(line, offset) of every line that starts with ``From ``: the lines that ``mailbox.mbox``
+    treats as separators."""
+    out: list[tuple[bytes, int]] = []
+    offset = 0
+    for line in _lines(data):
+        if line.startswith(b"From "):
+            out.append((line.rstrip(b"\r\n"), offset))
+        offset += len(line)
+    return out
 
 
 def split_mbox_stdlib(data: bytes, path: str | None = None) -> Iterator[bytes]:
@@ -125,25 +155,46 @@ def _read(path: str) -> bytes:
         raise LoaderError(f"{path}: {exc.strerror or exc}") from exc
 
 
-def iter_messages(
+class MessageSource(NamedTuple):
+    source_id: str
+    raw: bytes
+    mbox_from_line: str | None  # separator line as written (bytes 0x80..0xFF as surrogates)
+    mbox_offset: int | None  # byte offset of the separator line in the input
+
+
+def iter_message_sources(
     path: str, mbox_split: MboxSplit | str = MboxSplit.STRICT
-) -> Iterator[tuple[str, bytes]]:
-    """Yield ``(source_id, raw_bytes)`` for every message in ``path``.
+) -> Iterator[MessageSource]:
+    """Yield a ``MessageSource`` for every message in ``path``.
 
     ``path`` may be ``-`` for stdin. For an mbox the source ID is ``path#N`` with N starting at
-    1; for a single message it is ``path``.
+    1, and the separator line and its byte offset are recorded, so that each split can be
+    checked against the input. For a single message the source ID is ``path``.
     """
     mode = MboxSplit(mbox_split)
     data = _read(path)
     if not is_mbox(data):
-        yield path, data
+        yield MessageSource(path, data, None, None)
         return
     if mode is MboxSplit.STRICT:
-        messages = split_mbox_strict(data)
+        parts = [(m.from_line, m.offset, m.raw) for m in split_mbox_strict_lines(data)]
     else:
-        messages = split_mbox_stdlib(data, None if path == STDIN else path)
-    for n, raw in enumerate(messages, start=1):
-        yield f"{path}#{n}", raw
+        raws = list(split_mbox_stdlib(data, None if path == STDIN else path))
+        seps = _stdlib_separators(data)
+        parts = [(line, offset, raw) for (line, offset), raw in zip(seps, raws, strict=True)]
+    for n, (line, offset, raw) in enumerate(parts, start=1):
+        yield MessageSource(
+            f"{path}#{n}", raw, line.decode("ascii", "surrogateescape"), offset
+        )
+
+
+def iter_messages(
+    path: str, mbox_split: MboxSplit | str = MboxSplit.STRICT
+) -> Iterator[tuple[str, bytes]]:
+    """Yield ``(source_id, raw_bytes)`` for every message in ``path`` (see
+    ``iter_message_sources``)."""
+    for source in iter_message_sources(path, mbox_split):
+        yield source.source_id, source.raw
 
 
 def parse_message(raw: bytes) -> MailParser:
@@ -157,3 +208,11 @@ def iter_parsed(
     """Yield ``(source_id, raw_bytes, parsed)`` for every message in ``path``."""
     for source_id, raw in iter_messages(path, mbox_split):
         yield source_id, raw, parse_message(raw)
+
+
+def iter_parsed_sources(
+    path: str, mbox_split: MboxSplit | str = MboxSplit.STRICT
+) -> Iterator[tuple[MessageSource, MailParser]]:
+    """Yield ``(MessageSource, parsed)`` for every message in ``path``."""
+    for source in iter_message_sources(path, mbox_split):
+        yield source, parse_message(source.raw)

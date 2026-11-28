@@ -105,6 +105,30 @@ def split_top_level(value: str, sep: str = ";") -> list[str]:
     return segments
 
 
+def is_terminated(value: str) -> bool:
+    """True when every comment and quoted string in ``value`` is closed."""
+    depth = 0
+    in_quote = False
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch == "\\" and (depth > 0 or in_quote):
+            if i + 1 == len(value):
+                return False
+            i += 2
+            continue
+        if in_quote:
+            in_quote = ch != '"'
+        elif ch == '"' and depth == 0:
+            in_quote = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        i += 1
+    return depth == 0 and not in_quote
+
+
 def strip_comments(value: str) -> str:
     """Return ``value`` with all comments removed and runs of whitespace collapsed to 1 space."""
     outside, _ = _scan(value)

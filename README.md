@@ -1,74 +1,106 @@
 # mailhdr
 
-Offline email header analyzer for forensic review of `.eml` and mbox files. It reports the
-Received-chain hops, the SPF/DKIM/DMARC results recorded in the headers (not re-verified), the
-parsed address headers, and extracted IOCs, as a terminal text report or JSON Lines. It makes no
-DNS, HTTP, or socket connections. It parses and saves header data only and determines no
-anomalies; that is left to the program that reads its output.
+`mailhdr` is a command-line email header parser for forensic review of `.eml` and mbox files.
+For each message it outputs:
 
-Status: version 0.1.0. Phases 0 to 6 of `PLAN.md` are complete (evaluation, data model,
-`.eml`/mbox loader, Received-header hop parsing, parsing of the recorded
-Authentication-Results, ARC, Received-SPF, and DKIM-Signature headers, address-header parsing,
-IOC extraction, the text and JSON Lines output formats, corpus tests, and end-to-end
-verification).
+- the Received-header hops, oldest first,
+- the SPF, DKIM, DMARC, and ARC results recorded in the headers,
+- the parsed DKIM-Signature tags,
+- the parsed address headers,
+- the IP addresses, email addresses, hostnames, URLs, and mailer strings found in the headers
+  (IOCs).
+
+Output is a terminal text report or JSON Lines. Version: 0.1.0.
 
 ## Scope
 
-- **Offline only.** The tool opens no DNS, HTTP, or socket connection, and performs no
-  enrichment (no reverse DNS, WHOIS, geolocation, or reputation lookups). The test suite passes
-  under `unshare -rn`, in a network namespace with no usable interface.
-- **Recorded authentication results are not verified.** The SPF, DKIM, DMARC, and ARC results
-  are the values that receiving hosts wrote into `Authentication-Results`,
-  `ARC-Authentication-Results`, `ARC-Seal`, and `Received-SPF`. Each result carries
-  `recorded_by` (the authserv-id or receiver host named in the header) and `verified = false`.
-  `DKIM-Signature` tags are parsed; signatures are not checked. Any header, including these, can
-  be written by the sender or by any hop.
-- **No anomaly detection.** The tool parses the headers and saves the data fields. It contains no
-  anomaly rules, findings, severities, scores, or hop-trust judgments. Determining anomalies from
-  the saved fields is left to the program that reads the JSON Lines output.
-- Inputs: a single `.eml` file or raw header text, an mbox file (detected by a first line that
-  starts with `From `), or stdin (`-`). Messages carved from packet captures or converted from
-  `.msg` files must be converted to `.eml` by another tool first.
+- **Offline only.** `mailhdr` opens no DNS, HTTP, or socket connection and performs no
+  enrichment (reverse DNS, WHOIS, geolocation, or reputation lookups). The test suite passes
+  under `unshare -rn`, in a network namespace that contains only a loopback interface in the
+  down state.
+- **Recorded authentication results are not verified.** Each SPF, DKIM, DMARC, and ARC result is
+  the value that a host wrote into an `Authentication-Results`, `ARC-Authentication-Results`,
+  `ARC-Seal`, or `Received-SPF` header. Each result carries `recorded_by`, the host that the
+  header names as the recorder, and `verified = false`. DKIM signatures are parsed and not
+  checked. Any of these headers can be written by the sender or by any hop.
+- **No anomaly detection.** `mailhdr` parses the headers and saves the data fields. It applies
+  no anomaly rules, severities, scores, or hop-trust judgments. A separate program reads the
+  JSON Lines output to determine anomalies.
+- **Inputs:** a single message (`.eml` or raw header text), an mbox file, or stdin (`-`). A
+  file whose first line starts with `From ` is read as an mbox; any other file is read as 1
+  message. Messages carved from packet captures, or stored as Outlook `.msg` files, must be
+  converted to `.eml` by another tool first.
 
 ## Install
 
-Requires Python 3.12 or later and [uv](https://docs.astral.sh/uv/).
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.12 or later.
 
 ```sh
-uv tool install .      # installs the `mailhdr` command from this checkout
+uv tool install .      # installs the mailhdr command from this checkout
 mailhdr --help
 ```
 
-To run from the checkout without installing: `uv run mailhdr ...`.
+To run from the checkout without installing it, use `uv run mailhdr ...`.
 
 ## Usage
 
 ```
-mailhdr [-f text|jsonl] [-o OUT] [--mbox-split strict|stdlib] FILE... | -
+mailhdr [-f text|jsonl] [-o OUT] [--mbox-split strict|stdlib] FILE [FILE ...]
 ```
+
+`FILE` is a path, or `-` for stdin. `-` may be given at most once.
 
 | Option | Meaning |
 |---|---|
-| `-f text` (default) | Terminal report: hop table, authentication results, DKIM signatures, addresses, IOCs |
-| `-f jsonl` | 1 compact JSON object per message, 1 object per line, ASCII-only |
-| `-o OUT` | Write to `OUT` instead of stdout |
-| `--mbox-split strict` (default) | A `From ` line separates messages only when it is at offset 0 or follows an empty line, and the next line is a header field. Unescaped `From ` lines in bodies do not split a message. |
-| `--mbox-split stdlib` | Split as Python's `mailbox.mbox` does |
+| `-f text` (default) | Terminal report, 1 section per message |
+| `-f jsonl` | 1 JSON object per message, 1 object per line, ASCII-only |
+| `-o OUT` | Write the output to `OUT` (UTF-8) instead of stdout |
+| `--mbox-split strict` (default) | A `From ` line separates 2 messages only when it is at offset 0 or directly follows an empty line, and the next line is a header field (`^[\x21-\x39\x3b-\x7e]+:`). A body line that starts with an unescaped `From ` therefore does not split a message. |
+| `--mbox-split stdlib` | Split as Python's `mailbox.mbox` does: every line that starts with `From ` starts a message, whether or not an empty line precedes it |
+| `--version` | Print `mailhdr 0.1.0` |
 
-Exit codes: 0 when every input was read; 2 on an input, usage, or output error (including a
-closed stdout pipe). An unreadable input is reported on stderr and the remaining inputs are still
-processed.
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | Every input was read |
+| 2 | An input could not be read, the arguments were invalid, or the output could not be written (including a closed stdout pipe) |
+
+An input that cannot be read is reported on stderr, and the remaining inputs are still processed.
 
 Examples:
 
 ```sh
-mailhdr message.eml                         # terminal report
-mailhdr -f jsonl mailbox.mbox -o out.jsonl  # 1 line per message; source is "mailbox.mbox#N", N from 1
-cat message.eml | mailhdr -                 # read stdin
-mailhdr -f jsonl a.eml b.eml | jq -c '.auth[] | select(.method == "dmarc")'
+mailhdr message.eml                          # text report
+mailhdr -f jsonl mailbox.mbox -o out.jsonl   # 1 line per message
+mailhdr - < message.eml                      # read stdin
+mailhdr -f jsonl *.eml | jq -c '.auth[] | select(.method == "dmarc")'
 ```
 
-Text output for `tests/fixtures/spoofed.eml` (abridged; the IOC list is cut to 4 of its 15 lines):
+### Text report
+
+Each section contains, in this order:
+
+1. the source and the `Message-ID`;
+2. the hop table: index, UTC time, delay from the previous hop in seconds, from IP, from rDNS,
+   by host, `with` protocol, TLS. Below the table, each hop's parse errors are listed, and the
+   date text is shown for each hop whose date did not parse or has no zone;
+3. the recorded authentication results: header, `recorded_by`, method, result, reason, and
+   properties;
+4. the DKIM signatures: `d=`, `s=`, `a=`, `t=`, `x=`, whether `From` is in `h=`, and `h=`;
+5. the address table: header, display name, address, and the `lenient` flag;
+6. the IOC table: type, value, IP class, and the first header the value was found in.
+
+An empty value is shown as `-`. A timestamp from a date with no zone is shown with the suffix
+` (no zone)`.
+
+Header values are untrusted. Before printing, the text report escapes every character of the
+Unicode categories Cc, Cf, Cs, Co, Zl, and Zp (controls including ESC, CR, LF, and TAB;
+bidirectional overrides; zero-width characters) as `\xNN` (code point below U+0100), `\uNNNN`,
+or `\UNNNNNNNN`. A raw header byte 0x80..0xFF is decoded as UTF-8 where it forms a valid
+sequence and is otherwise written as `\xNN`.
+
+Text report for `tests/fixtures/spoofed.eml`, with the IOC table cut from 15 rows to 4:
 
 ```
 == tests/fixtures/spoofed.eml
@@ -105,28 +137,52 @@ IOCs: 15
   hostname  mx.example.net           -              Received
 ```
 
-Header values are untrusted. The text report escapes control, format, surrogate, private-use,
-and line/paragraph-separator characters (Unicode categories Cc, Cf, Cs, Co, Zl, Zp) as `\xnn` /
-`\unnnn` before printing.
+### JSON Lines
 
-### JSON Lines fields
-
-Each line is 1 `Report` object (`src/mailhdr/model.py`). Datetimes are ISO 8601 strings; IP
-addresses are strings.
+Each line is 1 `Report` object, converted with `dataclasses.asdict` (classes in
+`src/mailhdr/model.py`). Datetimes are ISO 8601 strings: a timestamp with a zone is in UTC and
+ends in `+00:00`, and a timestamp from a date with no zone has no offset. IP addresses are
+strings.
 
 | Key | Contents |
 |---|---|
-| `source` | Input path, `path#N` for message N (from 1) of an mbox, or `-` for stdin |
-| `message_id` | `Message-ID` value, or `null` |
-| `hops` | Received hops, origin first: `index raw from_helo from_rdns from_ip by_host with_proto tls id for_addr timestamp timestamp_raw delay_s parse_errors` |
-| `auth` | Recorded results: `source_header method result raw recorded_by reason properties arc_instance verified` |
-| `dkim` | DKIM-Signature tags: `raw tags version algorithm canonicalization domain selector signed_at expires_at signed_headers body_hash from_signed verified` |
-| `addresses` | 1 object per mailbox: `header raw display_name address local_part domain lenient` |
-| `iocs` | Deduplicated per message by `(type, value)`: `type value source_header ip_class` |
-| `headers_raw` | Every header as a `[name, raw value]` pair, in file order |
+| `source` | The input path, or `-` for stdin. For an mbox, `PATH#N`, where N is the message number counted from 1. |
+| `message_id` | The `Message-ID` value, or `null` |
+| `hops` | 1 object per Received header, oldest first: `index raw from_helo from_rdns from_ip by_host with_proto tls id for_addr timestamp timestamp_raw delay_s parse_errors` |
+| `auth` | 1 object per recorded result: `source_header method result raw recorded_by reason properties arc_instance verified` |
+| `dkim` | 1 object per DKIM-Signature header: `raw tags version algorithm canonicalization domain selector signed_at expires_at signed_headers body_hash from_signed verified` |
+| `addresses` | 1 object per mailbox in From, Sender, Reply-To, To, Cc, Bcc, the `Resent-*` address headers, and Return-Path: `header raw display_name address local_part domain lenient` |
+| `iocs` | 1 object per `(type, value)` pair: `type value source_header ip_class` |
+| `headers_raw` | Every header as a 2-element array `[name, raw value]`, in file order |
 
-A header byte 0x80..0xFF that is not valid UTF-8 appears in JSON as the escape `\udcnn`; a
-consumer recovers the original byte with `str.encode("utf-8", "surrogateescape")`.
+Field values:
+
+- `hops[].parse_errors`: `received_unparsed` (mail-parser split no clause from the header),
+  `received_date_unparsed`, `received_date_no_zone`, and
+  `received_header_defect: REASON (recovered=true|false)` (a mail-parser Received defect).
+- `hops[].delay_s`: seconds since the previous hop; `null` for the first hop and when either
+  timestamp is missing or has no zone. A negative value means the hop's timestamp is earlier
+  than the previous hop's.
+- `addresses[].address`: `""` for the null Return-Path `<>`; `null` when no mailbox could be
+  parsed (`raw` keeps the value). `lenient` is `true` when Python's strict
+  `email.utils.getaddresses` rejected the value and the fallback parser in
+  `src/mailhdr/addresses.py` read it.
+- `iocs[].type`: `ip`, `email`, `hostname`, `url`, or `mailer`. `iocs[].ip_class` (for `ip`
+  only): `global`, `private`, `loopback`, `link-local`, `documentation` (RFC 5737, RFC 3849,
+  RFC 9637), or `reserved`.
+
+Raw header bytes 0x80..0xFF: Python's `compat32` parser decodes each such byte, including each
+byte of a valid UTF-8 sequence, as the lone surrogate U+DC80..U+DCFF. JSON Lines output writes
+each as the escape `\udc80`..`\udcff`. A consumer recovers the original bytes with
+`value.encode("utf-8", "surrogateescape")`. Decoded fields, such as RFC 2047 display names, hold
+ordinary characters, written as `\uNNNN` escapes.
+
+## Tests
+
+```sh
+uv run pytest                                            # unit tests; corpus tests skipped
+MAILHDR_CORPUS_DIR=~/mail-corpora uv run pytest -m corpus  # corpus tests only
+```
 
 ## License
 
@@ -136,8 +192,8 @@ licenses (Apache-2.0 and PSF License Version 2); see `tests/fixtures/thirdparty/
 ### Third-party software
 
 `mailhdr` depends on [SpamScope/mail-parser](https://github.com/SpamScope/mail-parser)
-(`mail-parser==4.12.0`, Apache-2.0), which parses each message and splits the Received headers
-into clauses. mail-parser is installed as a dependency and is not copied into this repository.
+`4.12.0` (Apache-2.0), which parses each message and splits each Received header into its
+clauses. mail-parser is installed as a dependency and is not copied into this repository.
 
 ## Test data sources
 
@@ -152,12 +208,13 @@ into clauses. mail-parser is installed as a dependency and is not copied into th
 
 ### External corpora (not committed)
 
-The corpus tests (`@pytest.mark.corpus`) read real mail from `$MAILHDR_CORPUS_DIR`, with one
-subdirectory per corpus. They are skipped when that variable is unset. The corpora are not
-committed or redistributed: they contain personal data, live malware attachments, and live
-phishing URLs. Read them only through the parser. Do not open them in a mail client or browser.
+The corpus tests (`@pytest.mark.corpus`, in `tests/test_corpus.py`) read real mail from
+`$MAILHDR_CORPUS_DIR`, with 1 subdirectory per corpus. They are skipped when that variable is
+unset, and each is skipped when its subdirectory is absent. The corpora are not committed or
+redistributed: they contain personal data, live malware attachments, and live phishing URLs.
+Read them only through the parser. Do not open them in a mail client or browser.
 
-All corpora were downloaded on 2026-11-27. Sizes were measured with `du -sb` after download.
+The corpora were downloaded on 2026-11-27. Sizes are `du -sb` measurements.
 
 | Subdirectory | Source | Files | Size on disk | Messages | License |
 |---|---|---|---|---|---|
@@ -165,16 +222,14 @@ All corpora were downloaded on 2026-11-27. Sizes were measured with `du -sb` aft
 | `nazario/` | Jose Nazario phishing corpus, <https://monkey.org/~jose/phishing/> | `phishing-2024`, `phishing-2025`, `20051114.mbox` (mbox format), plus the corpus `LICENSE.txt` | 38,317,992 bytes | 1,322 | CC BY 4.0 |
 | `phishing_pot/` | [rf-peixoto/phishing_pot](https://github.com/rf-peixoto/phishing_pot), directory `email/` | The 500 highest-numbered files, `sample-12365.eml` through `sample-12864.eml`, plus the repository `LICENSE` | 21,002,545 bytes | 500 | CC BY-NC 4.0 |
 
-To run the corpus tests after downloading the corpora:
+Each corpus test runs the full analysis over every message in its subdirectory. The corpus
+license files, the spamassassin `.tar.bz2` archives, and the spamassassin `cmds` files are
+excluded. Each test asserts:
 
-```sh
-MAILHDR_CORPUS_DIR=~/mail-corpora uv run pytest -m corpus
-```
+- 0 unhandled exceptions,
+- the message count in the table above,
+- a Received parse rate (hops without the `received_unparsed` parse error / Received headers),
+  rounded to 4 decimal places, at or above the mail-parser 4.12.0 rate in `docs/evaluation.md`:
+  spamassassin 0.9997, nazario 0.9995, phishing_pot 1.0000.
 
-`tests/test_corpus.py` holds 1 test per corpus. Each test is skipped when its subdirectory is
-absent. It runs the full analysis over every message and asserts 0 unhandled exceptions, the
-message count in the table above, and a Received parse rate (parsed hops / Received headers) at
-or above the mail-parser 4.12.0 baseline in `docs/evaluation.md` (spamassassin 0.9997, nazario
-0.9995, phishing_pot 1.0000).
-
-The parse results for each corpus are recorded in `docs/evaluation.md`.
+`docs/evaluation.md` records the base-library evaluation and the parse results for each corpus.

@@ -17,13 +17,11 @@ User requirements:
   - Address header fields (From, Sender, Reply-To, Return-Path, and the other RFC 5322 address
     fields), parsed and saved.
   - IOC extraction.
-- **Parsing only; no anomaly detection** (scope change, 2026-11-27). The tool parses the headers
-  and saves the data fields. It contains no anomaly rules, Findings, severities, scores, or
-  heuristic judgments (such as hop trust or registrable-domain guessing). Determining anomalies
-  from the saved fields is left to a separate program. The removed "spoofing and anomaly checks"
-  requirement is replaced by the address-field parsing above.
-- Outputs: terminal report and JSON Lines. (Scope change, 2026-11-27, Phase 5: CSV output and
-  the JSON array format were removed.)
+- **Parsing only; no anomaly detection.** The tool parses the headers and saves the data fields.
+  It contains no anomaly rules, severities, scores, or heuristic judgments (such as hop trust or
+  registrable-domain guessing). Determining anomalies from the saved fields is left to a
+  separate program.
+- Outputs: terminal report and JSON Lines.
 - **Offline only.** No DNS, HTTP, or socket traffic. No enrichment.
 - No trust-boundary config, and no hop trust judgment.
 - Packaged with `uv init --package`.
@@ -60,13 +58,12 @@ Dependencies are pinned to the latest stable release on PyPI as checked on 2026-
   - no mbox support,
   - no From-clause split into HELO / rDNS / IP,
   - no Authentication-Results / DKIM tag parsing,
-  - no IOC list,
-  - no CSV output (not filled: CSV output was removed from scope in Phase 5).
+  - no IOC list.
 - Constraint: the decoded header view applies NFC normalization with `errors="ignore"`, which can
   drop bytes. Evidence fields must use the `_raw` / `raw` values.
 
 **mgeeky/decode-spam-headers** was evaluated in Phase 0 and is not used: not a dependency, and no
-code or tables are ported from it (vendor header decoding was removed from scope on 2026-11-27).
+code or tables are ported from it.
 - License: MIT.
 - Structure: a single 274 KB script with 1 class and about 100 `test*` methods. No tests, no
   packaging.
@@ -89,8 +86,6 @@ code or tables are ported from it (vendor header decoding was removed from scope
   | `phishing_pot/` | the 500 most recent `.eml` files from `email/`, via the GitHub tree API or a sparse checkout | 61.3 MB, estimated from the 122,529-byte mean file size. The full set is 12,864 files and 1,576,217,980 bytes. | CC BY-NC 4.0 | Modern Authentication-Results, ARC, and O365 headers |
 
 - Excluded:
-  - `lore/` (legitimate lore.kernel.org messages): it was proposed as a false-positive baseline
-    for anomaly rules, which were removed from scope on 2026-11-27. It was not fetched.
   - TREC 2007: the download URL returns HTTP 404, and a usage agreement is required.
   - Enron: its Received headers were removed.
 - Malformed-header regression fixtures: copy selected files from mail-parser `tests/mails`
@@ -107,7 +102,7 @@ LICENSE                    # MIT
 README.md                  # summary, license, test data sources; install and usage added in Phase 6
 pyproject.toml             # deps: mail-parser (pinned in Phase 0); dev: pytest
 .python-version            # 3.12
-docs/evaluation.md         # Phase 0 results; corpus results of Phases 3 to 6
+docs/evaluation.md         # base-library evaluation; fixture and corpus parse results
 src/mailhdr/
   __init__.py  cli.py  loader.py  model.py
   hops.py                  # adapter: mail-parser receiveds -> Hop; From-clause split; TLS flag; UTC dates
@@ -165,11 +160,9 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
     timestamp, timestamp_raw, delay_s, parse_errors)`
   - `AuthResult`
   - `DkimSig`
-  - `Finding(severity: info|warn|high, code, message, evidence)` (removed in Phase 4 with the
-    anomaly scope change; replaced by `Address`)
   - `Ioc(type, value, source_header, ip_class)`
-  - `Report(source, message_id, hops, auth, dkim, findings, iocs, headers_raw)` (`findings`
-    replaced by `addresses` in Phase 4)
+  - `Report(source, message_id, hops, auth, dkim, addresses, iocs, headers_raw)` (`Address` and
+    `Report.addresses` are added in Phase 4)
 - [x] `loader.py`: `iter_messages(path) -> Iterator[(source_id, bytes)]`.
   - Read files as bytes.
   - A file whose first line starts with `From ` is split by a custom mbox splitter, not
@@ -217,12 +210,6 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
 ## Phase 2: Hops
 Read first: `PLAN.md`, `docs/evaluation.md` (actual mail-parser hop keys), `src/mailhdr/model.py`.
 
-Scope change (2026-11-27): the timeline Finding rules (`timestamp_reversal`,
-`hop_delay_exceeded`, `from_by_mismatch`, `date_header_skew`, and a `received_date_unparsed`
-Finding) and `timeline.py` were removed from this project. On the 3 corpora, the first-draft rules
-fired on up to 4,769 of 6,047 SpamAssassin messages, and the proposed revisions were fitted to
-small samples with no external validation. Phase 2 records parse results only and produces no
-Findings.
 - [x] `_tokens.py`: a parenthesis-depth-aware `strip_comments()` and `extract_comments()` (shared
       with Phase 3).
 - [x] `hops.py`: convert mail-parser `receiveds` entries to `Hop` objects in origin-first order.
@@ -288,13 +275,6 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/_tokens.py`.
 ## Phase 4: Address fields and IOCs
 Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/hops.py`, `src/mailhdr/auth.py`.
 
-Scope change (2026-11-27): the anomaly checks first planned for this phase (`anomalies.py`, the
-`Finding` and `Severity` model, Finding codes with severities, and the registrable-domain
-heuristic) were implemented, then removed from this project. The rules and severities had no
-external source, and on the corpora the hop rules fired on most messages (for example
-`helo_rdns_mismatch` on 5,000 of 6,047 spamassassin messages). The project parses and saves the
-data fields; a separate program determines anomalies. Vendor anti-spam header decoding
-(`X-Forefront-Antispam-Report` and similar) was also removed from scope.
 - [x] `addresses.py` and `model.Address`: parse From, Sender, Reply-To, To, Cc, Bcc, the
       `Resent-*` address fields, and Return-Path into 1 `Address` per mailbox (header name, raw
       value, RFC 2047-decoded display name, address, local part, domain). Return-Path `<>` gives
@@ -316,8 +296,7 @@ data fields; a separate program determines anomalies. Vendor anti-spam header de
   - Dedup key is `(type, value)`; the kept IOC has the first source header, and the
     client-address and mailer headers are read before the rest.
 - [x] `analyze.py` (added to the target layout): `analyze(source, parsed) -> Report` runs hops,
-      auth, addresses, and IOCs, for Phases 5 and 6. `Report.findings` is replaced by
-      `Report.addresses`.
+      auth, addresses, and IOCs, for Phases 5 and 6.
 - [x] Tests: address parsing (multiple mailboxes, groups, encoded display names, null
       Return-Path, lenient fallback), IP classification, IOC extraction, and an IOC dedup test.
 - **Status: complete (2026-11-27).** `uv run pytest`: 125 passed (also under `unshare -rn`).
@@ -331,9 +310,6 @@ data fields; a separate program determines anomalies. Vendor anti-spam header de
 ## Phase 5: Output and CLI
 Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/cli.py`.
 
-Scope change (2026-11-27, during this phase): the CSV writer (`output/csv_out.py`, the 14-column
-hop CSV, and `--csv-iocs PATH`) and the JSON array format (`-f json`) were implemented, then
-removed at the user's request. The output formats are `text` (default) and `jsonl`.
 - [x] `output/text.py`:
   - hop table (UTC time, delay, from_ip, from_rdns, by_host, proto, TLS), followed by each hop's
     parse errors and, for a missing or naive timestamp, the date text,
@@ -354,8 +330,7 @@ removed at the user's request. The output formats are `text` (default) and `json
       3 corpora contain no such byte; the case is covered by a synthetic test.
 - [x] CLI: `mailhdr [-f text|jsonl] [-o OUT] [--mbox-split strict|stdlib] FILE...|-`.
       Writers stream 1 report at a time. An unreadable input is reported on stderr and the
-      remaining inputs are processed. Exit codes (the high-severity exit code 1 was removed with
-      the anomaly scope change):
+      remaining inputs are processed. Exit codes:
   - 0: every input was read,
   - 2: input, usage, or output error (including a closed stdout pipe).
 - [x] Tests: CLI tests for each format against `gmail.eml`, `sample.mbox`, `spoofed.eml`, and

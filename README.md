@@ -44,9 +44,34 @@ Output is a terminal text report or JSON Lines. Version: 0.1.0.
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12 or later.
 
+To install the `mailhdr` command from GitHub without cloning the repository:
+
+```sh
+uv tool install git+https://github.com/edygert/mailhdr
+mailhdr --help
+```
+
+To install a specific release tag or commit, append `@<ref>` to the URL, e.g.
+`git+https://github.com/edygert/mailhdr@v0.1.0`.
+
+To update an installation made from the GitHub URL without a ref to the latest commit on
+`master`:
+
+```sh
+uv tool upgrade mailhdr
+```
+
+An installation pinned to a ref stays at that ref under `uv tool upgrade`. To move it to a
+different ref, reinstall with that ref:
+
+```sh
+uv tool install --force git+https://github.com/edygert/mailhdr@<ref>
+```
+
+To install from a local checkout instead:
+
 ```sh
 uv tool install .      # installs the mailhdr command from this checkout
-mailhdr --help
 ```
 
 To run from the checkout without installing it, use `uv run mailhdr ...`.

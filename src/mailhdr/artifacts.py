@@ -1,7 +1,9 @@
-"""Indicator (IOC) extraction from the header block. No lookups of any kind are performed.
+"""Artifact extraction from the header block: the IP addresses, email addresses, hostnames,
+URLs, and mailer strings that the headers contain. No lookups of any kind are performed, and an
+artifact carries no judgment about the message.
 
-Indicator types
----------------
+Artifact types
+--------------
 - ``ip``: IPv4 and IPv6 addresses found anywhere in a header value, validated with
   ``ipaddress.ip_address`` and classified by ``classify_ip``, plus each hop's ``from_ip``. The
   ``IPv6:`` prefix of an RFC 5321 address literal is ignored when matching. A dotted quad in
@@ -27,10 +29,10 @@ Header order and deduplication
 The client-address headers (``X-Originating-IP``, ``X-Sender-IP``, ``X-Client-IP``,
 ``X-Source-IP``, ``X-MS-Exchange-Organization-OriginalClientIPAddress``,
 ``X-MS-Exchange-CrossTenant-OriginalAttributedTenantConnectingIp``) and the mailer headers are
-read first, then every header in file order. Indicators are deduplicated per message on
+read first, then every header in file order. Artifacts are deduplicated per message on
 ``(type, value)``, with IP addresses compared in ``ipaddress`` canonical form, hostnames compared
 case-insensitively (RFC 4343), and email addresses compared with a case-insensitive domain and
-an exact local part (RFC 5321 section 2.4: the local part is case-sensitive). The kept ``Ioc``
+an exact local part (RFC 5321 section 2.4: the local part is case-sensitive). The kept ``Artifact``
 has the value and the ``source_header`` of the first occurrence, so an address that is in a
 client-address header and in a Received header is reported with the client-address header.
 
@@ -46,7 +48,7 @@ from urllib.parse import urlsplit
 
 from mailhdr._tokens import unfold
 from mailhdr.auth import decode_encoded_words
-from mailhdr.model import AuthResult, DkimSig, Hop, IPAddress, Ioc, IpClass
+from mailhdr.model import AuthResult, DkimSig, Hop, IPAddress, Artifact, IpClass
 
 IP = "ip"
 EMAIL = "email"
@@ -247,8 +249,8 @@ def _dedup_key(type_: str, value: str) -> str:
 
 class _Collector:
     def __init__(self) -> None:
-        self.iocs: list[Ioc] = []
-        self._seen: dict[tuple[str, str], Ioc] = {}
+        self.artifacts: list[Artifact] = []
+        self._seen: dict[tuple[str, str], Artifact] = {}
 
     def add(
         self,
@@ -262,10 +264,10 @@ class _Collector:
         if (seen := self._seen.get(key)) is not None:
             seen.free_text = seen.free_text and free_text
             return
-        ioc = Ioc(type=type_, value=value, source_header=source, ip_class=ip_class,
-                  free_text=free_text)
-        self._seen[key] = ioc
-        self.iocs.append(ioc)
+        artifact = Artifact(type=type_, value=value, source_header=source, ip_class=ip_class,
+                            free_text=free_text)
+        self._seen[key] = artifact
+        self.artifacts.append(artifact)
 
     def add_ip(self, addr: IPAddress, source: str, free_text: bool = False) -> None:
         self.add(IP, str(addr), source, classify_ip(addr), free_text)
@@ -295,13 +297,13 @@ class _Collector:
                     self.add_host(email.rsplit("@", 1)[1], name)
 
 
-def extract_iocs(
+def extract_artifacts(
     headers: Iterable[tuple[str, str]],
     hops: Iterable[Hop] = (),
     auth: Iterable[AuthResult] = (),
     dkim: Iterable[DkimSig] = (),
-) -> list[Ioc]:
-    """Extract deduplicated indicators from ``headers`` (name, raw value) and parsed results."""
+) -> list[Artifact]:
+    """Extract deduplicated artifacts from ``headers`` (name, raw value) and parsed results."""
     headers = list(headers)
     out = _Collector()
     explicit = CLIENT_IP_HEADERS + MAILER_HEADERS
@@ -327,4 +329,4 @@ def extract_iocs(
         out.add_host(sig.domain, "DKIM-Signature")
     for result in auth:
         out.add_host(result.recorded_by, result.source_header)
-    return out.iocs
+    return out.artifacts

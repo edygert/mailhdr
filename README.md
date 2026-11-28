@@ -8,7 +8,7 @@ For each message it outputs:
 - the parsed DKIM-Signature tags,
 - the parsed address headers,
 - the IP addresses, email addresses, hostnames, URLs, and mailer strings found in the headers
-  (IOCs).
+  (artifacts; an artifact is a value the headers contain, with no judgment about the message).
 
 Output is a terminal text report or JSON Lines. Version: 0.1.0.
 
@@ -88,26 +88,39 @@ mailhdr -f jsonl *.eml | jq -c '.auth[] | select(.method == "dmarc")'
 
 ### Text report
 
-Each section contains, in this order:
+Each message is 1 section that starts with a line of 100 `=` characters. No line is longer than
+100 columns. A list of items (authentication properties, the HELO/rDNS/IP of a hop) wraps
+between items onto an indented line. A single value that does not fit is truncated and ends in
+`...(+N chars)`, where N is the number of characters omitted; an artifact value is truncated at
+48 columns. The JSON Lines output keeps every value in full. The section contains, in this
+order:
 
-1. the source, the mbox separator line and its byte offset (mbox input only), and the
-   `Message-ID` (`AMBIGUOUS` with every value when the message has more than 1);
-2. the hop table: index, UTC time, delay from the previous hop in seconds, from IP, from rDNS,
-   by host, `with` protocol, TLS (`yes` when the header states TLS, `no` when it states that no
-   TLS was used, `-` when it states neither or states both). Below the table, each hop's parse
-   errors are listed, and the date text is shown for each hop whose date did not parse or has no
-   offset;
-3. the recorded authentication results: header, `recorded_by`, method (with its version, as in
-   `dkim/1`), result, the `lenient` flag, reason, and properties; an ambiguous property is shown
-   as `key=AMBIGUOUS[value 1 | value 2]`;
-4. the DKIM signatures: `d=`, `s=`, `a=`, `t=`, `x=`, whether `From` is in `h=` (`-` when `h=`
-   is absent or ambiguous), the `lenient` flag, and `h=`, followed by each ambiguous tag;
-5. the address table: header, display name, address, and the `lenient` flag;
-6. the IOC table: type, value, IP class, the `free_text` flag (for `ip`), and the first header
-   the value was found in.
+1. the source: the input path, the mbox separator line and its byte offset (mbox input only),
+   the `Message-ID` (`AMBIGUOUS` with every value when the message has more than 1), and the
+   `Date` and `Subject` header text as written; a Subject whose RFC 2047 encoded words all
+   decode is also shown decoded, on a line marked `(decoded)`;
+2. `ADDRESSES`: 1 line per mailbox, `header  "display name" <address>`, with `LENIENT` after a
+   mailbox read by the fallback parser, `<>  (null reverse-path)`, or `(no mailbox)` with the
+   raw value;
+3. `RECEIVED`: 1 block per hop, oldest first. The first line has the hop number, the UTC time,
+   and the delay from the previous hop (`+1 s`). Then `from` (the HELO, rDNS, and IP, each
+   labeled; the from-clause comments when they hold more than those values, such as
+   `may be forged`), `by`, `with` (protocol, `id`, `for`), and `tls` (`yes` or `no` with the
+   text that states it, or `-`). A hop whose header mail-parser could not split shows the raw
+   header instead. The date text as written is shown when the date has no offset or a parse
+   error, and each parse error is a line starting with `!` inside its hop;
+4. `AUTHENTICATION RESULTS`: grouped by the header they came from. Each group starts with the
+   header name, the ARC instance (`i=N`), `recorded by`, and `LENIENT` with its reason; each
+   result line has the method (with its version, as in `dkim/1`), the result, the reason, and
+   the properties. An ambiguous property is shown as `key=AMBIGUOUS[value 1 | value 2]`;
+5. `DKIM SIGNATURES`: 1 block per signature with `d=`, `s=`, `a=`, the `t=` and `x=` times, whether
+   `From` is in `h=` (`-` when `h=` is absent or ambiguous), and `h=`, followed by a `!` line for
+   `LENIENT` and for each ambiguous tag;
+6. `ARTIFACTS`: grouped by type (ip, email, hostname, url, mailer), with the IP class for `ip`,
+   the header of the first occurrence, and `FREE TEXT` on an IP found only in free text.
 
-An empty or unknown value is shown as `-`. A timestamp with no offset is shown with the suffix
-` (no zone)`.
+An absent or unknown value is shown as `-`. Flags are in capitals: `LENIENT`, `AMBIGUOUS`,
+`FREE TEXT`, `CONTRADICTORY`. A timestamp with no offset is shown with the suffix ` (no zone)`.
 
 Header values are untrusted. Before printing, the text report escapes every character of the
 Unicode categories Cc, Cf, Cs, Co, Zl, and Zp (controls including ESC, CR, LF, and TAB;
@@ -115,41 +128,68 @@ bidirectional overrides; zero-width characters) as `\xNN` (code point below U+01
 or `\UNNNNNNNN`. A raw header byte 0x80..0xFF is decoded as UTF-8 where it forms a valid
 sequence and is otherwise written as `\xNN`.
 
-Text report for `tests/fixtures/spoofed.eml`, with the IOC table cut from 15 rows to 4:
+Text report for `tests/fixtures/spoofed.eml`, with the artifact list cut from 15 lines to 6
+(the `=` line is shortened here):
 
 ```
-== tests/fixtures/spoofed.eml
-Message-ID: <deadbeef@example.biz>
+==========
+tests/fixtures/spoofed.eml
+  Message-ID  <deadbeef@example.biz>
+  Date        Sun, 15 Nov 2026 13:29:00 +0000   (header text as written)
+  Subject     Urgent: verify your account   (header text as written)
 
-Hops: 3 (origin first; times in UTC; delay in seconds)
-  #  Time (UTC)           Delay  From IP        From rDNS       By host                  Proto  TLS
-  1  2026-11-15 13:30:00  -      127.0.0.1      localhost       bank-secure.example.biz  ESMTP  -
-  2  2026-11-15 12:05:00  -5100  203.0.113.200  unknown         mx.example.net           ESMTP  -
-  3  2026-11-15 12:00:00  -300   198.51.100.2   mx.example.net  mbox.example.net         ESMTP  -
+ADDRESSES
+  Return-Path  <bounce@example.biz>
+  From         "security@example.com" <alerts@example.biz>
+  Reply-To     <collect@example.info>
+  To           <victim@example.net>
 
-Authentication results: 3 (as recorded in the headers; not verified)
-  Header                  Recorded by     Method  Result    Lenient  Details
-  Authentication-Results  mx.example.net  dkim    fail      no       reason="signature verification failed" header.d=example.biz header.s=s1
-  Authentication-Results  mx.example.net  spf     softfail  no       smtp.mailfrom=bounce@example.biz
-  Authentication-Results  mx.example.net  dmarc   fail      no       header.from=example.com
+RECEIVED  3 hops, oldest first, times in UTC
+  1  2026-11-15 13:30:00
+     from helo localhost   rdns localhost   ip 127.0.0.1
+     by   bank-secure.example.biz
+     with ESMTP   id CCC333
+     tls  -
+  2  2026-11-15 12:05:00   -5100 s
+     from helo bank-secure.example.biz   rdns unknown   ip 203.0.113.200
+     by   mx.example.net
+     with ESMTP   id BBB222   for victim@example.net
+     tls  -
+  3  2026-11-15 12:00:00   -300 s
+     from helo mx.example.net   rdns mx.example.net   ip 198.51.100.2
+     by   mbox.example.net
+     with ESMTP   id AAA111   for victim@example.net
+     tls  -
 
-DKIM signatures: 1 (not verified)
-  d=           s=  a=          t= (UTC)             x= (UTC)  From signed  Lenient  h=
-  example.biz  s1  rsa-sha256  2025-11-15 12:00:00  -         no           no       to:subject:date
+AUTHENTICATION RESULTS  as recorded in the headers; not verified
+  Authentication-Results   recorded by mx.example.net
+    dkim   fail      reason="signature verification failed" header.d=example.biz header.s=s1
+    spf    softfail  smtp.mailfrom=bounce@example.biz
+    dmarc  fail      header.from=example.com
 
-Addresses: 4
-  Header       Display name          Address               Lenient
-  Return-Path  -                     bounce@example.biz    no
-  From         security@example.com  alerts@example.biz    no
-  Reply-To     -                     collect@example.info  no
-  To           -                     victim@example.net    no
+DKIM SIGNATURES  not verified
+  1  d=example.biz   s=s1   a=rsa-sha256
+     signed at    2025-11-15 12:00:00 (t=)   expires - (x=)
+     From signed  no
+     h=           to:subject:date
 
-IOCs: 15
-  Type      Value                    IP class       Free text  First header
-  email     bounce@example.biz       -              -          Return-Path
-  ip        198.51.100.2             documentation  no         Received
-  ip        127.0.0.1                loopback       no         Received
-  hostname  mx.example.net           -              -          Received
+ARTIFACTS  15; header of first occurrence
+  ip        198.51.100.2   documentation  Received
+            203.0.113.200  documentation  Authentication-Results
+            127.0.0.1      loopback       Received
+  email     bounce@example.biz    Return-Path
+            victim@example.net    Received
+  hostname  example.biz              Return-Path
+```
+
+A hop with parse errors (from `tests/fixtures/malformed_received.eml`):
+
+```
+  2  no timestamp
+     raw  from broken.example.com (broken.example.com [203.0.113.31] by good.example.n...(+71 chars)
+     tls  -
+     !    received_unparsed: mail-parser split no clause from the header
+     !    received_header_defect: unclosed-comment (recovered=false)
 ```
 
 ### JSON Lines
@@ -165,10 +205,10 @@ wall-clock time written in the header, with no offset. IP addresses are strings.
 | `message_ids` | The value of every `Message-ID` header, in file order, with comments removed. More than 1 entry means the message identifier is ambiguous; an empty list means the message has none. |
 | `mbox_from_line`, `mbox_offset` | For a message from an mbox: the separator line as written (without its line ending) and its byte offset in the input, so that the split can be checked against the input file. `null` for a single message. |
 | `hops` | 1 object per Received header, oldest first: `index raw from_helo from_rdns from_ip from_comments by_host with_proto tls tls_evidence id for_addr timestamp timestamp_raw delay_s parse_errors` |
-| `auth` | 1 object per recorded result: `source_header method result raw recorded_by method_version reason properties duplicate_properties arc_instance lenient verified` |
-| `dkim` | 1 object per DKIM-Signature header: `raw tags duplicate_tags lenient version algorithm canonicalization domain selector signed_at expires_at signed_headers body_hash from_signed verified` |
+| `auth` | 1 object per recorded result: `source_header method result raw recorded_by method_version reason properties duplicate_properties arc_instance lenient header_index verified` |
+| `dkim` | 1 object per DKIM-Signature header: `raw tags duplicate_tags lenient version algorithm canonicalization domain selector signed_at expires_at signed_headers body_hash from_signed header_index verified` |
 | `addresses` | 1 object per mailbox in From, Sender, Reply-To, To, Cc, Bcc, the `Resent-*` address headers, and Return-Path: `header raw display_name address local_part domain lenient` |
-| `iocs` | 1 object per `(type, value)` pair: `type value source_header ip_class free_text` |
+| `artifacts` | 1 object per `(type, value)` pair: `type value source_header ip_class free_text` |
 | `headers_raw` | Every header as a 2-element array `[name, raw value]`, in file order |
 
 `hops[].parse_errors` codes:
@@ -201,6 +241,9 @@ Other field values:
 - `hops[].delay_s`: seconds since the previous hop; `null` for the first hop and when either
   timestamp is missing, has no offset, or is contradicted by its weekday. A negative value means
   the hop's timestamp is earlier than the previous hop's.
+- `auth[].header_index`, `dkim[].header_index`: the 0-based position, in `headers_raw`, of the
+  header the result or signature came from; results with the same `header_index` came from 1
+  header.
 - `auth[].recorded_by`: the authserv-id (Authentication-Results and ARC-Authentication-Results)
   or the `receiver=` key (Received-SPF); `null` when the header names none in that position. It
   is always `null` for ARC-Seal, which states its signing domain in `d=` (in `properties`) and
@@ -223,14 +266,15 @@ Other field values:
   strict `email.utils.getaddresses` rejected the value, and the fallback parser in
   `src/mailhdr/addresses.py` read it; the fallback records no display name when part of the
   value yields no mailbox, because that part may belong to the display name.
-- `iocs[].type`: `ip`, `email`, `hostname`, `url`, or `mailer`. `iocs[].ip_class` (for `ip`
-  only): `global`, `private`, `loopback`, `link-local`, `documentation` (RFC 5737, RFC 3849,
-  RFC 9637), or `reserved`. `iocs[].free_text` (for `ip`): `true` when every occurrence of the
+- `artifacts[].type`: `ip`, `email`, `hostname`, `url`, or `mailer`. `artifacts[].ip_class`
+  (for `ip` only): `global`, `private`, `loopback`, `link-local`, `documentation` (RFC 5737,
+  RFC 3849, RFC 9637), or `reserved`. `artifacts[].free_text` (for `ip`): `true` when every
+  occurrence of the
   address is a pattern match in free header text, where a dotted quad can also be a version
   number or an identifier; `false` when at least 1 occurrence is in a position that states an
   IP address (a hop's `from_ip`, an address literal `[...]`, a client-address header such as
   `X-Originating-IP`, or a `client-ip=`, `smtp.remote-ip=`, or `smtp.client-ip=` value).
-- `iocs[]` deduplication: an email address compares its domain case-insensitively and its local
+- `artifacts[]` deduplication: an email address compares its domain case-insensitively and its local
   part exactly (RFC 5321 section 2.4); a hostname compares case-insensitively. Each value is
   reported as written at its first occurrence.
 

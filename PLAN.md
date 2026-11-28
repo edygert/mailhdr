@@ -16,7 +16,8 @@ User requirements:
   - SPF/DKIM/DMARC as recorded in the headers.
   - Address header fields (From, Sender, Reply-To, Return-Path, and the other RFC 5322 address
     fields), parsed and saved.
-  - IOC extraction.
+  - Artifact extraction (the IP addresses, email addresses, hostnames, URLs, and mailer strings
+    in the headers; no judgment about the message).
 - **Parsing only; no anomaly detection.** The tool parses the headers and saves the data fields.
   It contains no anomaly rules, severities, scores, or heuristic judgments (such as hop trust or
   registrable-domain guessing). Determining anomalies from the saved fields is left to a
@@ -58,7 +59,7 @@ Dependencies are pinned to the latest stable release on PyPI as checked on 2026-
   - no mbox support,
   - no From-clause split into HELO / rDNS / IP,
   - no Authentication-Results / DKIM tag parsing,
-  - no IOC list.
+  - no artifact list.
 - Constraint: the decoded header view applies NFC normalization with `errors="ignore"`, which can
   drop bytes. Evidence fields must use the `_raw` / `raw` values.
 
@@ -106,7 +107,7 @@ docs/evaluation.md         # base-library evaluation; fixture and corpus parse r
 src/mailhdr/
   __init__.py  cli.py  loader.py  model.py
   hops.py                  # adapter: mail-parser receiveds -> Hop; From-clause split; TLS flag; UTC dates
-  auth.py  addresses.py  iocs.py  analyze.py  _tokens.py
+  auth.py  addresses.py  artifacts.py  analyze.py  _tokens.py
   output/__init__.py  output/text.py  output/json_out.py
 tests/fixtures/*.eml  tests/fixtures/sample.mbox  tests/test_*.py
 ```
@@ -160,9 +161,11 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
     timestamp, timestamp_raw, delay_s, parse_errors)`
   - `AuthResult`
   - `DkimSig`
-  - `Ioc(type, value, source_header, ip_class)`
-  - `Report(source, message_id, hops, auth, dkim, addresses, iocs, headers_raw)` (`Address` and
-    `Report.addresses` are added in Phase 4)
+  - `Artifact(type, value, source_header, ip_class)`
+  - `Report(source, message_id, hops, auth, dkim, addresses, artifacts, headers_raw)` (`Address` and
+    `Report.addresses` are added in Phase 4; Phase 10 replaces `message_id` with `message_ids` and
+    adds `mbox_from_line` and `mbox_offset`, and adds fields to `Hop`, `AuthResult`, `DkimSig`,
+    and `Artifact`; `src/mailhdr/model.py` and `README.md` list the current fields)
 - [x] `loader.py`: `iter_messages(path) -> Iterator[(source_id, bytes)]`.
   - Read files as bytes.
   - A file whose first line starts with `From ` is split by a custom mbox splitter, not
@@ -272,7 +275,7 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/_tokens.py`.
   the header names no recording host. Details in `docs/evaluation.md`.
 - **Exit criteria:** `uv run pytest` passes.
 
-## Phase 4: Address fields and IOCs
+## Phase 4: Address fields and artifacts
 Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/hops.py`, `src/mailhdr/auth.py`.
 
 - [x] `addresses.py` and `model.Address`: parse From, Sender, Reply-To, To, Cc, Bcc, the
@@ -283,7 +286,7 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/hops.py`, `src/mailh
     corpus values that contain `@`, including the unquoted display-name form
     `security@paypal.com <service@paypal.com>` (nazario). A documented lenient fallback reads
     them and sets `Address.lenient = True`.
-- [x] `iocs.py`: extract IPv4/IPv6 (validated with `ipaddress`), email addresses, hostnames, and
+- [x] `artifacts.py`: extract IPv4/IPv6 (validated with `ipaddress`), email addresses, hostnames, and
       URLs from all headers. Read `X-Originating-IP`, `X-Sender-IP`, `X-Mailer`, `User-Agent`, and
       the `X-MS-Exchange-*` client IP headers explicitly. Classify IPs as
       global/private/loopback/link-local/reserved. Deduplicate per message.
@@ -293,12 +296,13 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/hops.py`, `src/mailh
   - Hostnames come from structured positions (hop fields, email and URL domains, Message-ID
     right sides, DKIM `d=`, `recorded_by`), not a free-text regex, which matches
     Authentication-Results tokens such as `header.from`.
-  - Dedup key is `(type, value)`; the kept IOC has the first source header, and the
+  - Dedup key is `(type, value)`; the kept artifact has the first source header, and the
     client-address and mailer headers are read before the rest.
 - [x] `analyze.py` (added to the target layout): `analyze(source, parsed) -> Report` runs hops,
-      auth, addresses, and IOCs, for Phases 5 and 6.
+      auth, addresses, and artifacts, for Phases 5 and 6.
 - [x] Tests: address parsing (multiple mailboxes, groups, encoded display names, null
-      Return-Path, lenient fallback), IP classification, IOC extraction, and an IOC dedup test.
+      Return-Path, lenient fallback), IP classification, artifact extraction, and an artifact
+      dedup test.
 - **Status: complete (2026-11-27).** `uv run pytest`: 125 passed (also under `unshare -rn`).
   Corpus run over spamassassin, nazario, and phishing_pot (7,869 messages): 0 exceptions;
   38,616 `Address` objects, of which 292 are `lenient`, 96 are a null Return-Path, and 322 have
@@ -316,7 +320,7 @@ Read first: `PLAN.md`, `src/mailhdr/model.py`, `src/mailhdr/cli.py`.
   - auth block (header, recorded_by, method, result, reason and properties), and a DKIM
     signature block (`d= s= a= t= x=`, From signed, `h=`),
   - address block (header, display name, address, `lenient`),
-  - IOC list (type, value, IP class, first source header).
+  - artifact list (type, value, IP class, first source header).
   - Added during implementation: header values are untrusted, so `sanitize()` escapes Unicode
     categories Cc, Cf, Cs, Co, Zl, and Zp (ESC, CR, LF, bidirectional overrides, zero-width
     characters) as `\xnn` / `\unnnn` before printing.
@@ -488,7 +492,7 @@ value as known, a value the header does not state, or lost or merged data. Fixes
       method version is kept (`method_version`); `DkimSig.from_signed` is null without `h=`.
 - [x] RFC 2047 decoding keeps an encoded word with an unknown charset or invalid bytes as
       written.
-- [x] IOCs: `key=` removed only for RFC 8601 and RFC 7208 keys; `Ioc.free_text` for IPs found
+- [x] Artifacts: `key=` removed only for RFC 8601 and RFC 7208 keys; `Artifact.free_text` for IPs found
       only in free text; email local parts compared exactly; IDN top-level domains and domain
       literals extracted; each hop's `from_ip` added.
 - [x] `Report.message_ids` (every Message-ID, comments removed) replaces `message_id`;
@@ -496,4 +500,23 @@ value as known, a value the header does not state, or lost or merged data. Fixes
 - **Status: complete (2026-11-28).** `uv run pytest`: 196 passed, 4 skipped (also under
   `unshare -rn`); with `MAILHDR_CORPUS_DIR=~/mail-corpora`: 200 passed. Figures in
   `docs/evaluation.md`.
+- **Exit criteria:** `uv run pytest` passes.
+
+## Phase 11: Text report format; "artifacts"
+Read first: `PLAN.md`, `src/mailhdr/output/text.py`, `README.md` ("Text report").
+- [x] Text report: 1 section per message within 100 columns, in the order source (mbox
+      separator, Message-ID, Date and Subject as written, Subject decoded), addresses, Received
+      hops (1 block per hop, parse errors as `!` lines inside the hop), authentication results
+      grouped by header, DKIM signatures, artifacts grouped by type. Flags in capitals. A list of
+      items wraps between items; a single value that does not fit is truncated with
+      `...(+N chars)` (JSON Lines keeps the full value); artifact values are truncated at 48
+      columns.
+- [x] `AuthResult.header_index` and `DkimSig.header_index`: the position of the source header in
+      `headers_raw`, used to group results by header.
+- [x] The extracted IP addresses, email addresses, hostnames, URLs, and mailer strings are named
+      artifacts (`Artifact`, `Report.artifacts`, `mailhdr.artifacts`), a term with no judgment
+      about the message.
+- **Status: complete (2026-11-28).** `uv run pytest`: 199 passed, 4 skipped (also under
+  `unshare -rn`); corpus tests 4 passed. The text output of the 4 corpora (7,923 reports) has 0
+  lines over 100 columns and 0 ESC bytes.
 - **Exit criteria:** `uv run pytest` passes.

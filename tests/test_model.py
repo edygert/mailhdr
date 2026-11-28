@@ -24,7 +24,7 @@ def test_report_has_no_verdict_fields():
         "auth",
         "dkim",
         "addresses",
-        "iocs",
+        "artifacts",
         "headers_raw",
     }
 

@@ -8,7 +8,7 @@ from mailhdr._tokens import strip_comments, unfold
 from mailhdr.addresses import addresses_from_headers
 from mailhdr.auth import auth_from_headers
 from mailhdr.hops import hops_from_parsed
-from mailhdr.iocs import extract_iocs
+from mailhdr.artifacts import extract_artifacts
 from mailhdr.model import Report
 
 
@@ -28,7 +28,7 @@ def analyze(
     mbox_from_line: str | None = None,
     mbox_offset: int | None = None,
 ) -> Report:
-    """Build the ``Report`` for ``parsed``: hops, recorded auth results, addresses, and IOCs.
+    """Build the ``Report`` for ``parsed``: hops, recorded auth results, addresses, artifacts.
 
     ``headers_raw`` holds the (name, raw value) pairs from ``Message.raw_items()`` in file order.
     ``mbox_from_line`` and ``mbox_offset`` identify the mbox separator of the message.
@@ -45,6 +45,6 @@ def analyze(
         auth=auth,
         dkim=dkim,
         addresses=addresses_from_headers(headers),
-        iocs=extract_iocs(headers, hops, auth, dkim),
+        artifacts=extract_artifacts(headers, hops, auth, dkim),
         headers_raw=headers,
     )

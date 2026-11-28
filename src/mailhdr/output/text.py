@@ -1,9 +1,18 @@
 """Terminal text report.
 
-1 section per message, in this order: source and Message-ID, the hop table, the recorded
-authentication results and DKIM signatures, the address table, and the IOC table. Columns are
-left-aligned and padded to the longest value; no value is truncated. An empty value is shown as
-``-``.
+1 section per message, at most ``WIDTH`` (100) columns per line, in this order: the source
+(mbox separator, Message-ID, and the Date and Subject header text as written; a Subject whose
+RFC 2047 encoded words all decode is also shown decoded), the addresses,
+the Received hops (1 block per hop, oldest first), the recorded authentication results (grouped
+by the header they came from), the DKIM signatures, and the artifacts (grouped by type). A list
+of items (authentication properties, the HELO/rDNS/IP of a hop) wraps between items. A single
+value that does not fit is truncated and ends in ``...(+N chars)``, N being the number of
+characters omitted (``truncate``); an artifact value is truncated at 48 columns. The JSON Lines
+output keeps every value in full.
+
+Notation: ``-`` is a value that is absent or unknown. Flags are written in capitals
+(``LENIENT``, ``AMBIGUOUS``, ``FREE TEXT``, ``CONTRADICTORY``), and each hop parse error is a
+line that starts with ``!`` inside its hop.
 
 Header values are untrusted input. Before printing, ``sanitize`` replaces every character that
 could change the terminal state or hide text with an escape sequence:
@@ -18,16 +27,39 @@ could change the terminal state or hide text with an escape sequence:
 
 from __future__ import annotations
 
+import re
+import textwrap
 import unicodedata
 from collections.abc import Iterable, Sequence
 from datetime import datetime
+from itertools import groupby
 from typing import TextIO
 
-from mailhdr.model import Address, AuthResult, DkimSig, Hop, Report
+from mailhdr.auth import decode_encoded_words
+from mailhdr.hops import RECEIVED_UNPARSED
+from mailhdr.model import Address, Artifact, AuthResult, DkimSig, Hop, Report
 from mailhdr.output import escape_undecodable
 
 EMPTY = "-"
+WIDTH = 100
+# An RFC 2047 encoded word; one left in a decoded value means it did not decode.
+_ENCODED_WORD_RE = re.compile(r"=\?[^?\s]+\?[BbQq]\?[^?\s]*\?=")
 _ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})
+_ARTIFACT_ORDER = ("ip", "email", "hostname", "url", "mailer")
+_ARTIFACT_VALUE_WIDTH = 48  # an artifact value longer than this is truncated in the text report
+_AR_HEADERS = frozenset({"authentication-results", "arc-authentication-results"})
+
+# Meaning of each hop parse-error code, printed after the code.
+_PARSE_ERROR_TEXT = {
+    "received_unparsed": "mail-parser split no clause from the header",
+    "received_date_unparsed": "the date text did not parse",
+    "received_date_no_zone": "the date has no zone; time has no offset",
+    "received_date_invalid_zone": "the zone is not +hhmm/-hhmm or a name; time has no offset",
+    "received_date_unknown_zone": "the zone name has no defined meaning; time has no offset",
+    "received_date_nonstandard": "the date is not RFC 5322 date-time syntax",
+    "received_date_weekday_mismatch": "the weekday contradicts the date",
+    "received_from_ip_nonstandard": "an IP is in a position RFC 5321 does not define",
+}
 
 
 def _escape_char(ch: str) -> str:
@@ -74,167 +106,324 @@ def format_delay(delay_s: float | None) -> str:
     return "0" if text == "-0" else text
 
 
-def table(headers: Sequence[str], rows: Sequence[Sequence[str]], indent: str = "  ") -> list[str]:
-    """Left-aligned columns separated by 2 spaces; trailing spaces removed."""
-    widths = [len(h) for h in headers]
-    for row in rows:
-        widths = [max(w, len(c)) for w, c in zip(widths, row, strict=True)]
-    lines = []
-    for row in (headers, *rows):
-        cells = [c.ljust(w) for c, w in zip(row, widths, strict=True)]
-        lines.append((indent + "  ".join(cells)).rstrip())
+def truncate(value: str, room: int) -> str:
+    """``value`` cut to ``room`` columns, ending in ``...(+N chars)`` for the N characters
+    omitted; unchanged when it fits. JSON Lines output keeps every value in full."""
+    if len(value) <= room:
+        return value
+    keep = room
+    while keep > 0:
+        marker = f"...(+{len(value) - keep} chars)"
+        if keep + len(marker) <= room:
+            return value[:keep] + marker
+        keep -= 1
+    return f"...(+{len(value)} chars)"
+
+
+def _line(prefix: str, value: str, suffix: str = "") -> list[str]:
+    """``prefix + value + suffix`` on 1 line of at most ``WIDTH`` columns; ``value`` is
+    truncated so that the suffix (a label such as ``(header text as written)``) stays whole."""
+    return [(prefix + truncate(value, WIDTH - len(prefix) - len(suffix)) + suffix).rstrip()]
+
+
+def _wrap(prefix: str, text: str, indent: int | None = None) -> list[str]:
+    """``prefix + text`` wrapped at ``WIDTH`` between words; continuation lines are indented to
+    ``indent`` (default: the width of ``prefix``). A word that does not fit on a continuation
+    line is truncated (``truncate``)."""
+    indent = len(prefix) if indent is None else indent
+    room = WIDTH - max(indent, len(prefix))
+    lines = textwrap.wrap(
+        re.sub(r"\S+", lambda m: truncate(m.group(), room), text),
+        width=WIDTH,
+        initial_indent=prefix,
+        subsequent_indent=" " * indent,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+    return lines or [prefix.rstrip()]
+
+
+def _row(cells: Sequence[str], widths: Sequence[int], indent: int) -> list[str]:
+    """1 row of columns separated by 2 spaces; the last cell wraps under its own column, and a
+    word of it that does not fit there is truncated."""
+    head = " " * indent + "".join(
+        c.ljust(w) + "  " for c, w in zip(cells[:-1], widths[:-1], strict=True)
+    )
+    return [line.rstrip() for line in _wrap(head, cells[-1])]
+
+
+def _title(name: str, note: str = "") -> str:
+    return f"{name}  {note}".rstrip()
+
+
+# --- Source ---------------------------------------------------------------------------------
+
+
+def _source_lines(report: Report) -> list[str]:
+    lines = ["=" * WIDTH, *_line("", _s(report.source))]
+    # (label, value, suffix): the value is truncated to fit; the suffix is kept whole.
+    fields: list[tuple[str, str, str]] = []
+    if report.mbox_from_line is not None:
+        fields.append(
+            ("mbox", _s(report.mbox_from_line), f"   (separator at byte {report.mbox_offset})")
+        )
+    if not report.message_ids:
+        fields.append(("Message-ID", EMPTY, ""))
+    elif len(report.message_ids) == 1:
+        fields.append(("Message-ID", _s(report.message_ids[0]), ""))
+    else:
+        fields.append(
+            ("Message-ID", f"AMBIGUOUS: {len(report.message_ids)} Message-ID headers", "")
+        )
+        fields += [("", _s(m), "") for m in report.message_ids]
+    for wanted in ("Date", "Subject"):
+        values = [v for n, v in report.headers_raw if n.strip().lower() == wanted.lower()]
+        if not values:
+            fields.append((wanted, EMPTY, ""))
+        for value in values:
+            fields.append((wanted, _s(" ".join(value.split())), "   (header text as written)"))
+            decoded = decode_encoded_words(value)
+            if decoded is not None and not _ENCODED_WORD_RE.search(decoded):
+                fields.append(("", _s(" ".join(decoded.split())), "   (decoded)"))
+    label = max(len(name) for name, _, _ in fields)
+    for name, value, suffix in fields:
+        lines += _line(f"  {name.ljust(label)}  ", value, suffix)
+    return lines
+
+
+# --- Addresses ------------------------------------------------------------------------------
+
+
+def _mailbox(a: Address, room: int) -> str:
+    """The mailbox in ``room`` columns. The display name is truncated first, then the address;
+    the ``LENIENT`` flag is always kept."""
+    if a.address is None:
+        return truncate(f"(no mailbox)  raw: {_s(' '.join(a.raw.split()))}", room)
+    if a.address == "":
+        return "<>  (null reverse-path)"
+    flag = "   LENIENT" if a.lenient else ""
+    address = "<" + truncate(_s(a.address), room - len(flag) - 2) + ">"
+    if not a.display_name:
+        return address + flag
+    name_room = room - len(address) - len(flag) - 3  # 2 quotes and 1 space
+    if name_room < 20:  # no room for a useful part of the display name
+        return truncate(address + flag + "   (display name omitted)", room)
+    return f'"{truncate(_s(a.display_name), name_room)}" {address}{flag}'
+
+
+def _address_lines(addresses: Sequence[Address]) -> list[str]:
+    if not addresses:
+        return [_title("ADDRESSES", "none")]
+    label = max(len(_s(a.header)) for a in addresses)
+    lines = ["ADDRESSES"]
+    for a in addresses:
+        prefix = f"  {_s(a.header).ljust(label)}  "
+        lines.append(prefix + _mailbox(a, WIDTH - len(prefix)))
+    return lines
+
+
+# --- Received hops --------------------------------------------------------------------------
+
+
+def _hop_title(h: Hop, number_width: int) -> str:
+    when = "no timestamp" if h.timestamp is None else format_time(h.timestamp)
+    title = f"  {str(h.index).rjust(number_width)}  {when}"
+    if h.delay_s is not None:
+        sign = "+" if h.delay_s >= 0 else ""
+        title += f"   {sign}{format_delay(h.delay_s)} s"
+    return title
+
+
+def _comments_add_text(h: Hop) -> bool:
+    """True when the from-clause comments hold text other than the HELO, rDNS, and IP that the
+    ``from`` line already shows (for example ``may be forged``); JSON always has them."""
+    shown = {t.lower() for t in (h.from_helo, h.from_rdns, str(h.from_ip) if h.from_ip else None)
+             if t}
+    for comment in h.from_comments:
+        words = comment.replace("[", " ").replace("]", " ").replace("IPv6:", " ").split()
+        if any(w.lower().rstrip(".") not in shown for w in words):
+            return True
+    return False
+
+
+def _tls_text(h: Hop) -> str:
+    if h.tls is None and h.tls_evidence:
+        return f"-   CONTRADICTORY: {_s(h.tls_evidence)}"
+    if h.tls is None:
+        return EMPTY
+    return f"{'yes' if h.tls else 'no'}   {_s(h.tls_evidence)}"
+
+
+def _hop_block(h: Hop, number_width: int) -> list[str]:
+    pad = " " * (2 + number_width + 2)
+    field = pad + "     "  # continuation indent: under the value of a 4-letter field label
+    lines = [_hop_title(h, number_width)]
+
+    def add(label: str, value: str) -> None:  # 1 value on 1 line, truncated to fit
+        lines.extend(_line(f"{pad}{label.ljust(5)}", value))
+
+    def add_list(label: str, value: str) -> None:  # labeled items, wrapped between items
+        lines.extend(_wrap(f"{pad}{label.ljust(5)}", value, len(field)))
+
+    if RECEIVED_UNPARSED in h.parse_errors:
+        add("raw", _s(" ".join(h.raw.split())))
+    else:
+        add_list("from", f"helo {_s(h.from_helo)}   rdns {_s(h.from_rdns)}   ip {_s(h.from_ip)}")
+        if _comments_add_text(h):
+            add("", "comments: " + "  ".join(f"({_s(c)})" for c in h.from_comments))
+        add("by", _s(h.by_host))
+        parts = [_s(h.with_proto)]
+        if h.id:
+            parts.append(f"id {_s(h.id)}")
+        if h.for_addr:
+            parts.append(f"for {_s(h.for_addr)}")
+        add_list("with", "   ".join(parts))
+    add("tls", _tls_text(h))
+    if h.timestamp_raw is not None and (
+        h.timestamp is None or h.timestamp.tzinfo is None or h.parse_errors
+    ):
+        add("date", f"text as written: {_s(h.timestamp_raw)}")
+    for error in h.parse_errors:
+        code = error.split(":", 1)[0]
+        meaning = _PARSE_ERROR_TEXT.get(code)
+        add("!", f"{_s(error)}: {meaning}" if meaning else _s(error))
     return lines
 
 
 def _hop_lines(hops: Sequence[Hop]) -> list[str]:
     if not hops:
-        return ["Hops: none (no Received header)"]
-    rows = [
-        [
-            str(h.index),
-            format_time(h.timestamp),
-            format_delay(h.delay_s),
-            _s(h.from_ip),
-            _s(h.from_rdns),
-            _s(h.by_host),
-            _s(h.with_proto),
-            EMPTY if h.tls is None else ("yes" if h.tls else "no"),
-        ]
-        for h in hops
-    ]
-    lines = [f"Hops: {len(hops)} (origin first; times in UTC; delay in seconds)"]
-    lines += table(
-        ["#", "Time (UTC)", "Delay", "From IP", "From rDNS", "By host", "Proto", "TLS"], rows
-    )
+        return [_title("RECEIVED", "none (no Received header)")]
+    lines = [_title("RECEIVED", f"{len(hops)} hops, oldest first, times in UTC")]
+    number_width = len(str(len(hops)))
     for h in hops:
-        if h.parse_errors:
-            lines.append(f"  hop {h.index} parse errors: {'; '.join(map(_s, h.parse_errors))}")
-            if h.timestamp is None or h.timestamp.tzinfo is None:
-                lines.append(f"  hop {h.index} date text: {_s(h.timestamp_raw)}")
+        lines += _hop_block(h, number_width)
     return lines
 
 
-def _auth_details(r: AuthResult) -> str:
-    parts = []
-    if r.arc_instance is not None and "i" not in r.properties:
-        parts.append(f"i={r.arc_instance}")
-    if r.reason is not None:
-        parts.append(f'reason="{r.reason}"')
-    parts += [f"{k}={v}" for k, v in r.properties.items()]
-    parts += [f"{k}=AMBIGUOUS[{' | '.join(v)}]" for k, v in r.duplicate_properties.items()]
-    return " ".join(parts)
+# --- Authentication results -----------------------------------------------------------------
 
 
 def _method(r: AuthResult) -> str:
     return f"{r.method}/{r.method_version}" if r.method_version else r.method
 
 
+def _auth_details(r: AuthResult) -> str:
+    parts = []
+    if r.reason is not None:
+        parts.append(f'reason="{r.reason}"')
+    parts += [f"{k}={v}" for k, v in r.properties.items()]
+    parts += [f"{k}=AMBIGUOUS[{' | '.join(v)}]" for k, v in r.duplicate_properties.items()]
+    return _s(" ".join(parts))
+
+
+def _group_title(first: AuthResult) -> str:
+    title = f"  {_s(first.source_header)}"
+    if first.arc_instance is not None:
+        title += f"  i={first.arc_instance}"
+    if first.source_header.lower() != "arc-seal":
+        title += f"   recorded by {_s(first.recorded_by)}"
+    if first.lenient:
+        reason = (
+            "duplicated tag names"
+            if first.source_header.lower() == "arc-seal"
+            else "not RFC 8601 syntax"
+        )
+        title += f"   LENIENT: {reason}"
+    return title
+
+
 def _auth_lines(auth: Sequence[AuthResult]) -> list[str]:
     if not auth:
-        return ["Authentication results: none recorded"]
-    rows = [
-        [
-            _s(r.source_header),
-            _s(r.recorded_by),
-            _s(_method(r)),
-            _s(r.result),
-            "yes" if r.lenient else "no",
-            _s(_auth_details(r)),
-        ]
-        for r in auth
-    ]
-    lines = [f"Authentication results: {len(auth)} (as recorded in the headers; not verified)"]
-    lines += table(["Header", "Recorded by", "Method", "Result", "Lenient", "Details"], rows)
+        return [_title("AUTHENTICATION RESULTS", "none recorded")]
+    lines = [_title("AUTHENTICATION RESULTS", "as recorded in the headers; not verified")]
+    method_w = max(len(_s(_method(r))) for r in auth)
+    result_w = max(len(_s(r.result)) for r in auth)
+    for _index, group in groupby(auth, key=lambda r: (r.header_index, r.source_header)):
+        results = list(group)
+        lines.append(_group_title(results[0]))
+        for r in results:
+            cells = [_s(_method(r)), _s(r.result), _auth_details(r)]
+            if cells[2] == EMPTY:
+                cells[2] = ""
+            lines += _row(cells, [method_w, result_w, 0], 4)
+    return lines
+
+
+# --- DKIM signatures ------------------------------------------------------------------------
+
+
+def _dkim_block(n: int, d: DkimSig, number_width: int) -> list[str]:
+    pad = " " * (2 + number_width + 2)
+    lines = _wrap(
+        f"  {str(n).rjust(number_width)}  ",
+        f"d={_s(d.domain)}   s={_s(d.selector)}   a={_s(d.algorithm)}",
+    )
+
+    def add(label: str, value: str) -> None:
+        lines.extend(_line(f"{pad}{label.ljust(12)} ", value))
+
+    add("signed at", f"{format_time(d.signed_at)} (t=)   expires {format_time(d.expires_at)} (x=)")
+    signed = EMPTY if d.from_signed is None else ("yes" if d.from_signed else "no")
+    add("From signed", signed)
+    add("h=", _s(":".join(d.signed_headers)))
+    if d.lenient:
+        add("!", "LENIENT: a tag name occurs more than once (RFC 6376 section 3.2)")
+    for tag, values in d.duplicate_tags.items():
+        add("!", f"AMBIGUOUS {_s(tag)}=: {' | '.join(map(_s, values))}")
     return lines
 
 
 def _dkim_lines(dkim: Sequence[DkimSig]) -> list[str]:
     if not dkim:
-        return ["DKIM signatures: none"]
-    rows = [
-        [
-            _s(d.domain),
-            _s(d.selector),
-            _s(d.algorithm),
-            format_time(d.signed_at),
-            format_time(d.expires_at),
-            EMPTY if d.from_signed is None else ("yes" if d.from_signed else "no"),
-            "yes" if d.lenient else "no",
-            _s(":".join(d.signed_headers)),
-        ]
-        for d in dkim
-    ]
-    lines = [f"DKIM signatures: {len(dkim)} (not verified)"]
-    lines += table(
-        ["d=", "s=", "a=", "t= (UTC)", "x= (UTC)", "From signed", "Lenient", "h="], rows
-    )
+        return [_title("DKIM SIGNATURES", "none")]
+    lines = [_title("DKIM SIGNATURES", "not verified")]
+    number_width = len(str(len(dkim)))
     for n, d in enumerate(dkim, start=1):
-        for tag, values in d.duplicate_tags.items():
-            lines.append(f"  signature {n} ambiguous tag {_s(tag)}=: {' | '.join(map(_s, values))}")
+        lines += _dkim_block(n, d, number_width)
     return lines
 
 
-def _address_cell(a: Address) -> str:
-    if a.address is None:
-        return f"(no mailbox) raw: {_s(a.raw)}"
-    if a.address == "":
-        return "<> (null reverse-path)"
-    return _s(a.address)
+# --- Artifacts ------------------------------------------------------------------------------
 
 
-def _address_lines(addresses: Sequence[Address]) -> list[str]:
-    if not addresses:
-        return ["Addresses: none"]
-    rows = [
-        [_s(a.header), _s(a.display_name), _address_cell(a), "yes" if a.lenient else "no"]
-        for a in addresses
-    ]
-    lines = [f"Addresses: {len(addresses)}"]
-    lines += table(["Header", "Display name", "Address", "Lenient"], rows)
+def _artifact_lines(artifacts: Sequence[Artifact]) -> list[str]:
+    if not artifacts:
+        return [_title("ARTIFACTS", "none")]
+    lines = [_title("ARTIFACTS", f"{len(artifacts)}; header of first occurrence")]
+    types = [t for t in _ARTIFACT_ORDER if any(i.type == t for i in artifacts)]
+    types += sorted({i.type for i in artifacts} - set(_ARTIFACT_ORDER))
+    type_w = max(len(t) for t in types)
+    for type_ in types:
+        group = [i for i in artifacts if i.type == type_]
+        value_w = min(max(len(_s(i.value)) for i in group), _ARTIFACT_VALUE_WIDTH)
+        if type_ == "ip":
+            class_w = max(len(_s(i.ip_class)) for i in group)
+        for k, i in enumerate(group):
+            cells = [type_ if k == 0 else "", truncate(_s(i.value), value_w)]
+            widths = [type_w, value_w]
+            if type_ == "ip":
+                cells.append(_s(i.ip_class))
+                widths.append(class_w)
+            head = "  " + "".join(c.ljust(w) + "  " for c, w in zip(cells, widths, strict=True))
+            flag = "   FREE TEXT" if i.free_text else ""
+            lines.append(
+                (head + truncate(_s(i.source_header), WIDTH - len(head) - len(flag)) + flag).rstrip()
+            )
     return lines
 
 
-def _ioc_lines(report: Report) -> list[str]:
-    if not report.iocs:
-        return ["IOCs: none"]
-    rows = [
-        [
-            _s(i.type),
-            _s(i.value),
-            _s(i.ip_class),
-            ("yes" if i.free_text else "no") if i.type == "ip" else EMPTY,
-            _s(i.source_header),
-        ]
-        for i in report.iocs
-    ]
-    lines = [f"IOCs: {len(report.iocs)}"]
-    lines += table(["Type", "Value", "IP class", "Free text", "First header"], rows)
-    return lines
-
-
-def _header_lines(report: Report) -> list[str]:
-    lines = [f"== {_s(report.source)}"]
-    if report.mbox_from_line is not None:
-        lines.append(f"mbox separator at byte {report.mbox_offset}: {_s(report.mbox_from_line)}")
-    if not report.message_ids:
-        lines.append(f"Message-ID: {EMPTY}")
-    elif len(report.message_ids) == 1:
-        lines.append(f"Message-ID: {_s(report.message_ids[0])}")
-    else:
-        lines.append(f"Message-ID: AMBIGUOUS, {len(report.message_ids)} headers:")
-        lines += [f"  {_s(m)}" for m in report.message_ids]
-    return lines
+# --- Report ---------------------------------------------------------------------------------
 
 
 def format_report(report: Report) -> str:
     """The text section for 1 report, ending in a newline."""
     blocks = [
-        _header_lines(report),
+        _source_lines(report),
+        _address_lines(report.addresses),
         _hop_lines(report.hops),
         _auth_lines(report.auth),
         _dkim_lines(report.dkim),
-        _address_lines(report.addresses),
-        _ioc_lines(report),
+        _artifact_lines(report.artifacts),
     ]
     return "\n\n".join("\n".join(b) for b in blocks) + "\n"
 

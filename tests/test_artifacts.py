@@ -4,14 +4,14 @@ import pytest
 
 from conftest import FIXTURES
 from mailhdr.analyze import analyze
-from mailhdr.iocs import (
+from mailhdr.artifacts import (
     EMAIL,
     HOSTNAME,
     IP,
     MAILER,
     URL,
     classify_ip,
-    extract_iocs,
+    extract_artifacts,
     find_emails,
     find_ips,
     find_urls,
@@ -87,28 +87,28 @@ def test_dedup_per_message_keeps_first_source_and_client_header_first():
         ("X-Originating-IP", "[192.0.2.55]"),
         ("Message-ID", "<id1@b.example.net>"),
     ]
-    iocs = extract_iocs(headers)
-    keys = [(i.type, i.value) for i in iocs]
+    artifacts = extract_artifacts(headers)
+    keys = [(i.type, i.value) for i in artifacts]
     assert len(keys) == len(set(keys))
-    ips = [i for i in iocs if i.type == IP]
+    ips = [i for i in artifacts if i.type == IP]
     assert [(i.value, i.source_header, i.ip_class, i.free_text) for i in ips] == [
         ("192.0.2.55", "X-Originating-IP", IpClass.DOCUMENTATION, False)
     ]
     # The domain compares case-insensitively; the local part (RFC 5321 section 2.4) exactly.
-    emails = [i for i in iocs if i.type == EMAIL]
+    emails = [i for i in artifacts if i.type == EMAIL]
     assert [(i.value, i.source_header) for i in emails] == [
         ("Bob@Example.org", "From"),
         ("bob@example.org", "Cc"),
     ]
     # Message-ID is a message identifier: its right side is a hostname, not an email address.
     assert ("hostname", "b.example.net") in keys
-    assert not any(i.source_header == "Message-ID" and i.type == EMAIL for i in iocs)
+    assert not any(i.source_header == "Message-ID" and i.type == EMAIL for i in artifacts)
 
 
-def test_fixture_iocs_include_explicit_headers_and_hops():
+def test_fixture_artifacts_include_explicit_headers_and_hops():
     report = _fixture("o365_exchange.eml")
     by_type = {}
-    for i in report.iocs:
+    for i in report.artifacts:
         by_type.setdefault(i.type, []).append(i)
     ips = {i.value: (i.source_header, i.ip_class) for i in by_type[IP]}
     assert ips["192.0.2.55"] == ("X-Originating-IP", IpClass.DOCUMENTATION)
@@ -120,11 +120,11 @@ def test_fixture_iocs_include_explicit_headers_and_hops():
     assert "protection.outlook.example" in hosts
 
     gmail = _fixture("gmail.eml")
-    assert [(i.value, i.source_header) for i in gmail.iocs if i.type == MAILER] == [
+    assert [(i.value, i.source_header) for i in gmail.artifacts if i.type == MAILER] == [
         ("Thunderbird 128.4.0", "X-Mailer")
     ]
     spoofed = _fixture("spoofed.eml")
-    assert not [i for i in spoofed.iocs if i.type == URL]  # the URL is in the body, not a header
+    assert not [i for i in spoofed.artifacts if i.type == URL]  # the URL is in the body, not a header
 
 
 def test_key_prefix_removed_only_for_rfc_keys():
@@ -151,7 +151,7 @@ def test_free_text_ip_is_flagged():
         ("Received-SPF", "pass client-ip=198.51.100.4;"),
         ("X-Note", "relay 198.51.100.4 and 203.0.113.5"),
     ]
-    ips = {i.value: i.free_text for i in extract_iocs(headers) if i.type == IP}
+    ips = {i.value: i.free_text for i in extract_artifacts(headers) if i.type == IP}
     # 198.51.100.4 is stated by client-ip=, so its free-text occurrence does not flag it.
     assert ips == {"4.2.0.58": True, "192.0.2.9": False, "198.51.100.4": False,
                    "203.0.113.5": True}

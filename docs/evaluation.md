@@ -65,7 +65,7 @@ decode-spam-headers results, run with `-R -N -f json` on the synthetic fixtures:
 | 607 hop dates in spamassassin and nazario, and 2 in phishing_pot, do not parse. The most frequent forms are `YYYY-MM-DD HH:MM:SS.nnnnnnnnn +ZZZZ UTC` (77) and `MM/DD/YYYY HH:MM:SS` (55); `email.utils.parsedate_to_datetime` accepts 159 of the 607. | `hops.py` tries `parsedate_to_datetime`, the same with fractional seconds removed, an ISO-form regex, and an `MM/DD/YYYY` regex, after rewriting a 12-hour time and a colon offset (`-08:00`) to RFC 5322 form. 361 spamassassin dates remain unparsed (spamware forms such as `Aug, 31 2002 5:21:52 PM +0400`). |
 | `date_utc` (and `email.utils`) reads an invalid numeric zone such as `+5` or `-400` as an offset in minutes, and gives no offset for a zone name it does not know (`CEST`, `BST`, military letters). | `hops.py` uses `date_utc` only for an RFC offset or no zone. A timestamp whose zone is invalid or unknown keeps its wall-clock time with no offset and gets `received_date_invalid_zone` or `received_date_unknown_zone`. |
 | `email.utils` maps a 2-digit year 00–68 to 20yy and 69–99 to 19yy, and keeps a 3-digit year as is. | `hops.py` applies RFC 5322 section 4.3: 00–49 is 20yy, 50–99 is 19yy, 3 digits add 1900. |
-| The decoded header view applies NFC normalization with `errors="ignore"`, which can drop bytes. | `headers_raw` and the authentication, address, and IOC parsers read `Message.raw_items()`, not the decoded view. `Hop.raw` is taken from `m.received_raw`; the other `Hop` fields come from mail-parser's Received dicts. |
+| The decoded header view applies NFC normalization with `errors="ignore"`, which can drop bytes. | `headers_raw`, `Hop.raw`, and the authentication, address, and artifact parsers read `Message.raw_items()`, not the decoded view; the other `Hop` fields come from mail-parser's Received dicts. |
 
 ## Synthetic fixtures: mail-parser 4.12.0 hop parsing
 
@@ -342,7 +342,7 @@ and Return-Path:
   empty or contain no `@` (for example `undisclosed-recipients:;` and `MAILER-DAEMON`). `raw`
   keeps every value.
 
-### IOCs
+### Artifacts
 
 Counts after per-message deduplication (email addresses compare their local part exactly and
 their domain case-insensitively):
@@ -356,11 +356,11 @@ their domain case-insensitively):
 
 - Occurrences of an email address whose local part differs only in case from an earlier one in
   the same message (`ilug@linux.ie`, then `Ilug@Linux.Ie`): 137 spamassassin, 15 nazario, 296
-  phishing_pot. Each such local part is a separate IOC.
-- 2 spamassassin IP IOCs are taken from a version string (`Version 2.0.0.6`); both have
+  phishing_pot. Each such local part is a separate artifact.
+- 2 spamassassin IP artifacts are taken from a version string (`Version 2.0.0.6`); both have
   `free_text = true`.
-- Hostnames read only from a Received-SPF comment are no longer reported (for example
-  `google.com` from `(google.com: domain of … designates …)`).
+- No hostname is read from a Received-SPF comment (for example `google.com` in
+  `(google.com: domain of … designates …)`), which is free text.
 
 IP classes (hunny has 0 IP addresses):
 
@@ -384,5 +384,7 @@ IP classes (hunny has 0 IP addresses):
 - The text output contains 0 ESC (0x1B) bytes.
 - Raw header bytes 0x80..0xFF are kept as lone surrogates in every `Report`, and JSON Lines
   writes each as a `\udcNN` escape. The text output decodes valid UTF-8 sequences and writes
-  each invalid byte as `\xNN`: 77 such escapes in the spamassassin output and 23 in the hunny
-  output.
+  each invalid byte as `\xNN`: 240 such escapes in the spamassassin output, 4 in nazario, and 38
+  in hunny (the report prints the Date and Subject header text, which holds most of these
+  bytes).
+- The text output has 0 lines longer than 100 columns.

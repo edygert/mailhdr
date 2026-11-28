@@ -62,7 +62,7 @@ from typing import Any
 from mailparser import MailParser
 
 from mailhdr._tokens import extract_comments, split_top_level, strip_comments, unfold
-from mailhdr.iocs import find_ips
+from mailhdr.artifacts import find_ips
 from mailhdr.model import Hop, IPAddress
 
 # Parse-error codes recorded in Hop.parse_errors.

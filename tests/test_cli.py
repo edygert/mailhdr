@@ -50,20 +50,27 @@ def test_mailparser_warnings_suppressed():
 def test_text_gmail(capsys):
     assert main([str(FIXTURES / "gmail.eml")]) == EXIT_OK
     out = capsys.readouterr().out
-    assert out.startswith(f"== {FIXTURES / 'gmail.eml'}\n")
-    assert "Message-ID: <CAF1a2b3c4d5e6f@mail.example.org>" in out
-    assert "Hops: 3 (origin first" in out
-    assert "198.51.100.25  mail.example.org  mx.google.com" in out
-    assert "Authentication results: 8 (as recorded in the headers; not verified)" in out
-    assert "DKIM signatures: 1 (not verified)" in out
-    assert "Addresses: 3" in out
-    assert "IOCs: 12" in out
+    lines = out.splitlines()
+    assert lines[:2] == ["=" * 100, str(FIXTURES / "gmail.eml")]
+    assert "  Message-ID  <CAF1a2b3c4d5e6f@mail.example.org>" in lines
+    assert "RECEIVED  3 hops, oldest first, times in UTC" in lines
+    assert any("helo mail.example.org" in line and "ip 198.51.100.25" in line for line in lines)
+    assert "AUTHENTICATION RESULTS  as recorded in the headers; not verified" in lines
+    assert "DKIM SIGNATURES  not verified" in lines
+    assert "ADDRESSES" in lines
+    assert "ARTIFACTS  12; header of first occurrence" in lines
+    assert max(len(line) for line in lines) <= 100
+    # Section order: addresses before the Received hops.
+    assert lines.index("ADDRESSES") < lines.index("RECEIVED  3 hops, oldest first, times in UTC")
 
 
 def test_text_sample_mbox(capsys):
     assert main([str(FIXTURES / "sample.mbox")]) == EXIT_OK
-    sections = [line for line in capsys.readouterr().out.splitlines() if line.startswith("== ")]
-    assert sections == [f"== {FIXTURES / 'sample.mbox'}#{n}" for n in range(1, 9)]
+    lines = capsys.readouterr().out.splitlines()
+    sections = [lines[i + 1] for i, line in enumerate(lines) if line == "=" * 100]
+    assert sections == [f"{FIXTURES / 'sample.mbox'}#{n}" for n in range(1, 9)]
+    first_line = (FIXTURES / "sample.mbox").read_bytes().split(b"\n", 1)[0].decode("ascii")
+    assert lines[2] == f"  mbox        {first_line}   (separator at byte 0)"
 
 
 def test_text_spoofed(capsys):
@@ -85,7 +92,7 @@ def test_jsonl_gmail(capsys):
     assert obj["hops"][1]["delay_s"] == 2.0
     assert obj["dkim"][0]["signed_at"] == "2025-11-10T16:15:40+00:00"
     assert {"type": "ip", "value": "192.0.2.10", "source_header": "Received",
-            "ip_class": "documentation", "free_text": False} in obj["iocs"]
+            "ip_class": "documentation", "free_text": False} in obj["artifacts"]
     assert obj["message_ids"] == ["<CAF1a2b3c4d5e6f@mail.example.org>"]
     assert (obj["mbox_from_line"], obj["mbox_offset"]) == (None, None)
     assert [h["tls"] for h in obj["hops"]] == [True, True, None]

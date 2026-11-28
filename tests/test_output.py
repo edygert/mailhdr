@@ -5,7 +5,7 @@ from mailhdr.analyze import analyze
 from mailhdr.loader import parse_message
 from mailhdr.output import escape_undecodable
 from mailhdr.output.json_out import report_to_json
-from mailhdr.output.text import format_delay, format_report, format_time, sanitize
+from mailhdr.output.text import format_delay, format_report, format_time, sanitize, truncate
 
 HOSTILE = (
     b"From: \xff\xfe Bob <bob@example.org>\n"
@@ -68,4 +68,39 @@ def test_jsonl_is_ascii_and_round_trips_undecodable_bytes():
 
 def test_text_no_received_header():
     report = analyze("x", parse_message(b"From: a@example.org\n\nbody\n"))
-    assert "Hops: none (no Received header)" in format_report(report)
+    assert "RECEIVED  none (no Received header)" in format_report(report)
+
+
+def test_text_hop_flags_are_inside_the_hop():
+    report = analyze("x", parse_message(
+        b"Received: from a.example ([192.0.2.1]) by b.example; 08/22/2002 13:51:37\n"
+        b"From: a@example.org\n\nbody\n"
+    ))
+    lines = format_report(report).splitlines()
+    start = lines.index("  1  2002-08-22 13:51:37 (no zone)")
+    hop = lines[start:lines.index("AUTHENTICATION RESULTS  none recorded")]
+    assert "     date text as written: 08/22/2002 13:51:37" in hop
+    assert any(line.startswith("     !    received_date_no_zone: ") for line in hop)
+
+
+def test_text_long_values_truncated_with_omitted_count():
+    long_host = "a" * 60 + ".example.org"  # 72 characters
+    report = analyze("x", parse_message(
+        f"Received: from {long_host} ([192.0.2.1]) by {long_host} with ESMTP;"
+        f" Wed, 1 Jan 2020 10:11:12 +0000\nX-Originating-IP: [192.0.2.9]\n"
+        f"From: a@{long_host}\nSubject: {'s' * 150}\n\nbody\n".encode()
+    ))
+    lines = format_report(report).splitlines()
+    assert max(len(line) for line in lines) <= 100
+    # A value that fits is complete; the 150-character Subject is cut and marked.
+    assert f"     by   {long_host}" in lines
+    [subject] = [line for line in lines if line.startswith("  Subject")]
+    # 100 columns - 14 (prefix) - 27 (suffix) = 59; 44 characters + "...(+106 chars)".
+    assert subject.endswith("s" * 44 + "...(+106 chars)   (header text as written)")
+    # The artifact list truncates the hostname (first found in From) at 48 columns.
+    assert "  hostname  " + "a" * 34 + "...(+38 chars)  From" in lines
+
+
+def test_truncate():
+    assert truncate("abcdef", 6) == "abcdef"
+    assert truncate("a" * 40, 20) == "a" * 6 + "...(+34 chars)"

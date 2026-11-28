@@ -456,20 +456,26 @@ def auth_from_headers(
     """Parse every authentication header in ``headers`` (name, raw value), in file order."""
     results: list[AuthResult] = []
     dkim: list[DkimSig] = []
-    for name, value in headers:
+    for index, (name, value) in enumerate(headers):
         key = name.strip().lower()
+        found: list[AuthResult] = []
         if key == "authentication-results":
-            results.extend(parse_authentication_results(value))
+            found = parse_authentication_results(value)
         elif key == "arc-authentication-results":
-            results.extend(parse_arc_authentication_results(value))
+            found = parse_arc_authentication_results(value)
         elif key == "arc-seal":
             if (seal := parse_arc_seal(value)) is not None:
-                results.append(seal)
+                found = [seal]
         elif key == "received-spf":
             if (spf := parse_received_spf(value)) is not None:
-                results.append(spf)
+                found = [spf]
         elif key == "dkim-signature":
-            dkim.append(parse_dkim_signature(value))
+            sig = parse_dkim_signature(value)
+            sig.header_index = index
+            dkim.append(sig)
+        for ar in found:
+            ar.header_index = index
+        results.extend(found)
     return results, dkim
 
 

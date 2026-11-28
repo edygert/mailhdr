@@ -19,7 +19,7 @@ type IPAddress = IPv4Address | IPv6Address
 
 
 class IpClass(StrEnum):
-    """Address class; ``mailhdr.iocs.classify_ip`` defines the ranges of each class.
+    """Address class; ``mailhdr.artifacts.classify_ip`` defines the ranges of each class.
 
     ``DOCUMENTATION`` (RFC 5737, RFC 3849, RFC 9637) is separate from ``PRIVATE`` and
     ``RESERVED`` because ``ipaddress`` reports these ranges as ``is_private``, and the synthetic
@@ -82,7 +82,8 @@ class AuthResult:
     (or ``reason``) that occurs more than once with different values is ambiguous: it is left
     out of ``properties`` (or ``reason`` is None) and all its values are in
     ``duplicate_properties``. ``result`` is None when an ``ARC-Seal`` has more than 1 distinct
-    ``cv=`` value.
+    ``cv=`` value. ``header_index`` is the 0-based position, in ``Report.headers_raw``, of the
+    header the result came from; results with the same ``header_index`` came from 1 header.
     """
 
     source_header: str
@@ -96,6 +97,7 @@ class AuthResult:
     duplicate_properties: dict[str, list[str]] = field(default_factory=dict)
     arc_instance: int | None = None
     lenient: bool = False
+    header_index: int | None = None
     verified: bool = False
 
 
@@ -107,7 +109,7 @@ class DkimSig:
     more than once with different values is ambiguous: it is left out of ``tags``, all its
     values are in ``duplicate_tags``, and the field derived from it is None. ``lenient`` is True
     when any tag name occurs more than once. ``from_signed`` is None when ``h=`` is absent or
-    ambiguous.
+    ambiguous. ``header_index`` is the 0-based position of the header in ``Report.headers_raw``.
     """
 
     raw: str
@@ -124,6 +126,7 @@ class DkimSig:
     signed_headers: list[str] = field(default_factory=list)
     body_hash: str | None = None
     from_signed: bool | None = None
+    header_index: int | None = None
     verified: bool = False
 
 
@@ -151,8 +154,9 @@ class Address:
 
 
 @dataclass
-class Ioc:
-    """One indicator extracted from the headers. ``ip_class`` is set only for ``type == "ip"``.
+class Artifact:
+    """One value extracted from the headers: an IP address, email address, hostname, URL, or
+    mailer string. ``ip_class`` is set only for ``type == "ip"``.
 
     ``free_text`` is True for an ``ip`` that was found only by pattern in header text, where a
     dotted quad can also be a version number or an identifier (``Version 4.2.0.58``); it is
@@ -186,5 +190,5 @@ class Report:
     auth: list[AuthResult] = field(default_factory=list)
     dkim: list[DkimSig] = field(default_factory=list)
     addresses: list[Address] = field(default_factory=list)
-    iocs: list[Ioc] = field(default_factory=list)
+    artifacts: list[Artifact] = field(default_factory=list)
     headers_raw: list[tuple[str, str]] = field(default_factory=list)

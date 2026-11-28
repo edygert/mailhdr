@@ -1,6 +1,6 @@
 [project]
 name = "mailhdr"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline email header parser: Received-chain hops, recorded SPF/DKIM/DMARC, address headers, artifact extraction"
 readme = "README.md"
 license = "MIT"

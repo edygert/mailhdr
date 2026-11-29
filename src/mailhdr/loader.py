@@ -122,8 +122,8 @@ def _stdlib_separators(data: bytes) -> list[tuple[bytes, int]]:
 def split_mbox_stdlib(data: bytes, path: str | None = None) -> Iterator[bytes]:
     """Yield message bytes as ``mailbox.mbox`` splits them.
 
-    ``mailbox.mbox`` needs a file path. When ``path`` is None (stdin), ``data`` is written to a
-    temporary file that is deleted after iteration.
+    ``mailbox.mbox`` needs a file path. When ``path`` is None (stdin or in-memory data),
+    ``data`` is written to a temporary file that is deleted after iteration.
     """
     if path is not None:
         yield from _stdlib_messages(path)
@@ -162,30 +162,50 @@ class MessageSource(NamedTuple):
     mbox_offset: int | None  # byte offset of the separator line in the input
 
 
-def iter_message_sources(
-    path: str, mbox_split: MboxSplit | str = MboxSplit.STRICT
+def iter_message_sources_from_bytes(
+    data: bytes,
+    source_id: str,
+    mbox_split: MboxSplit | str = MboxSplit.STRICT,
+    mbox_path: str | None = None,
 ) -> Iterator[MessageSource]:
-    """Yield a ``MessageSource`` for every message in ``path``.
+    """Yield a ``MessageSource`` for every message in ``data``.
 
-    ``path`` may be ``-`` for stdin. For an mbox the source ID is ``path#N`` with N starting at
-    1, and the separator line and its byte offset are recorded, so that each split can be
-    checked against the input. For a single message the source ID is ``path``.
+    For an mbox the source ID is ``source_id#N`` with N starting at 1, and the separator line
+    and its byte offset are recorded, so that each split can be checked against the input. For
+    a single message the source ID is ``source_id``. ``mbox_path``, when given, is the file that
+    ``data`` was read from; ``stdlib`` mode then opens that file with ``mailbox.mbox`` instead of
+    writing ``data`` to a temporary file.
     """
     mode = MboxSplit(mbox_split)
-    data = _read(path)
     if not is_mbox(data):
-        yield MessageSource(path, data, None, None)
+        yield MessageSource(source_id, data, None, None)
         return
     if mode is MboxSplit.STRICT:
         parts = [(m.from_line, m.offset, m.raw) for m in split_mbox_strict_lines(data)]
     else:
-        raws = list(split_mbox_stdlib(data, None if path == STDIN else path))
+        raws = list(split_mbox_stdlib(data, mbox_path))
         seps = _stdlib_separators(data)
         parts = [(line, offset, raw) for (line, offset), raw in zip(seps, raws, strict=True)]
     for n, (line, offset, raw) in enumerate(parts, start=1):
         yield MessageSource(
-            f"{path}#{n}", raw, line.decode("ascii", "surrogateescape"), offset
+            f"{source_id}#{n}", raw, line.decode("ascii", "surrogateescape"), offset
         )
+
+
+def iter_message_sources(
+    path: str | os.PathLike[str], mbox_split: MboxSplit | str = MboxSplit.STRICT
+) -> Iterator[MessageSource]:
+    """Yield a ``MessageSource`` for every message in ``path``.
+
+    ``path`` may be ``-`` for stdin. The source ID is ``os.fspath(path)``, suffixed with ``#N``
+    for each message of an mbox (see ``iter_message_sources_from_bytes``).
+    """
+    path = os.fspath(path)
+    mode = MboxSplit(mbox_split)
+    data = _read(path)
+    yield from iter_message_sources_from_bytes(
+        data, path, mode, None if path == STDIN else path
+    )
 
 
 def iter_messages(

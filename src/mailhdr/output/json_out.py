@@ -22,17 +22,33 @@ from typing import Any, TextIO
 from mailhdr.model import Report
 
 
-def _default(obj: Any) -> Any:
+def _jsonable(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {key: _jsonable(value) for key, value in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [_jsonable(value) for value in obj]
     if isinstance(obj, datetime):
         return obj.isoformat()
     if isinstance(obj, IPv4Address | IPv6Address):
         return str(obj)
+    if isinstance(obj, str):
+        return str(obj)  # a StrEnum member (IpClass) becomes its plain str value
+    if obj is None or isinstance(obj, int | float):  # bool is a subclass of int
+        return obj
     raise TypeError(f"{type(obj).__name__} is not JSON serializable")
+
+
+def report_to_dict(report: Report) -> dict[str, Any]:
+    """The JSON-compatible ``dict`` for 1 report, with the conversions listed above.
+
+    ``json.loads(report_to_json(report)) == report_to_dict(report)`` holds for every report.
+    """
+    return _jsonable(asdict(report))
 
 
 def report_to_json(report: Report) -> str:
     """The compact JSON object for 1 report, without a trailing newline."""
-    return json.dumps(asdict(report), default=_default, ensure_ascii=True)
+    return json.dumps(report_to_dict(report), ensure_ascii=True)
 
 
 def write_jsonl(reports: Iterable[Report], out: TextIO) -> None:

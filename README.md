@@ -11,7 +11,8 @@ For each message it outputs:
   (artifacts; an artifact is a value the headers contain, with no judgment about the message),
   with the query parameters of each URL in the JSON Lines output.
 
-Output is a terminal text report or JSON Lines. Version: 0.2.0.
+Output is a terminal text report or JSON Lines. The same parser is available as a Python library
+(see [Library use](#library-use)). Version: 0.2.0.
 
 ## Scope
 
@@ -332,6 +333,53 @@ each as the escape `\udc80`..`\udcff`. A consumer recovers the original bytes wi
 ordinary characters, written as `\uNNNN` escapes. An RFC 2047 encoded word whose charset is
 unknown, or whose bytes are not valid in its charset, is kept as written; no character is
 substituted.
+
+## Library use
+
+Add `mailhdr` to a project (Python 3.12 or later) with
+`uv add git+https://github.com/edygert/mailhdr` or
+`pip install git+https://github.com/edygert/mailhdr` (append `@<ref>` to pin a release tag or
+commit). `python -m mailhdr` runs the same command-line interface as `mailhdr`.
+
+```python
+import mailhdr
+
+for report in mailhdr.iter_reports("mailbox.mbox"):   # 1 Report per message; mbox auto-detected
+    print(report.source, report.message_ids)
+    for hop in report.hops:
+        print(hop.index, hop.from_ip, hop.timestamp)
+    for result in report.auth:
+        print(result.method, result.result)
+    row = mailhdr.report_to_dict(report)              # the JSON Lines object as a dict
+
+report = mailhdr.analyze_bytes(raw_bytes, source="imap:INBOX/42")   # 1 message in memory
+```
+
+Public API (the names in `mailhdr.__all__`):
+
+| Name | Purpose |
+|---|---|
+| `iter_reports(path, mbox_split="strict")` | Yield 1 `Report` per message in a file; `-` reads stdin. An mbox is detected and split as the CLI does, and `Report.source` is `path#N` |
+| `iter_reports_bytes(data, source="<bytes>", mbox_split="strict")` | The same for in-memory bytes; `Report.source` is `source` or `source#N` |
+| `analyze_bytes(raw, source="<bytes>")` | The `Report` for 1 message; no mbox detection |
+| `Report`, `Hop`, `AuthResult`, `DkimSig`, `Address`, `Artifact`, `QueryParam`, `IpClass` | The result dataclasses and enum (`src/mailhdr/model.py`) |
+| `report_to_dict(report)` / `report_to_json(report)` | The JSON Lines object as a JSON-compatible `dict` / as a compact JSON string. `json.loads(report_to_json(r)) == report_to_dict(r)` |
+| `write_jsonl(reports, out)` / `write_text(reports, out)` / `format_report(report)` | The CLI's 2 output formats, written to a text stream or returned as a string |
+| `MboxSplit` | `STRICT` / `STDLIB`, the 2 `--mbox-split` modes |
+| `LoaderError` | Raised when an input file cannot be read |
+| `__version__` | The package version string |
+
+The submodules (`mailhdr.hops`, `mailhdr.auth`, `mailhdr.loader`, and the others) can be
+imported, but they are internal: their names and signatures can change in any release.
+
+`iter_reports` and `iter_reports_bytes` are generators. They parse 1 message per iteration step,
+and a `LoaderError` for an unreadable file is raised on the first iteration step, not at the
+call. Unlike the CLI, the library does not catch `LoaderError` and continue with the next input.
+
+The library does not configure logging. mail-parser writes warnings (for example
+`Email content 'report' not handled`) through the `mailparser` logger. The CLI sets that logger
+to `ERROR`; a library caller that wants the same suppresses them with
+`logging.getLogger("mailparser").setLevel(logging.ERROR)`.
 
 ## Tests
 

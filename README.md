@@ -1,7 +1,7 @@
 # mailhdr
 
-`mailhdr` is a command-line email header parser for forensic review of `.eml` and mbox files.
-For each message it outputs:
+`mailhdr` is an email header parser for forensic review of `.eml` and mbox files, usable as a
+command-line tool and as a Python library. For each message it outputs:
 
 - the Received-header hops, oldest first,
 - the SPF, DKIM, DMARC, and ARC results recorded in the headers,
@@ -11,8 +11,8 @@ For each message it outputs:
   (artifacts; an artifact is a value the headers contain, with no judgment about the message),
   with the query parameters of each URL in the JSON Lines output.
 
-Output is a terminal text report or JSON Lines. The same parser is available as a Python library
-(see [Library use](#library-use)). Version: 0.3.0.
+The command writes a terminal text report or JSON Lines; the library returns `Report`
+dataclasses (see [Library use](#library-use)). Version: 0.3.0.
 
 ## Scope
 
@@ -27,7 +27,7 @@ Output is a terminal text report or JSON Lines. The same parser is available as 
   checked. Any of these headers can be written by the sender or by any hop.
 - **No anomaly detection.** `mailhdr` parses the headers and saves the data fields. It applies
   no anomaly rules, severities, scores, or hop-trust judgments. A separate program reads the
-  JSON Lines output to determine anomalies.
+  JSON Lines output, or the `Report` objects that the library returns, to determine anomalies.
 - **RFC interpretation only.** A field value is given the meaning that the RFCs define for it
   (RFC 5321, RFC 5322, RFC 6532, RFC 8601, RFC 8617, RFC 7208, RFC 6376). Where a value has no
   clear meaning, `mailhdr` records no interpreted value: for example a date whose zone is not
@@ -37,9 +37,9 @@ Output is a terminal text report or JSON Lines. The same parser is available as 
   are unambiguous, and is then flagged: `lenient = true` on addresses and authentication
   results, and a `parse_errors` code on hops. The raw value is always kept (`raw`,
   `timestamp_raw`, `headers_raw`).
-- **Inputs:** a single message (`.eml` or raw header text), an mbox file, or stdin (`-`). A
-  file whose first line starts with `From ` is read as an mbox; any other file is read as 1
-  message. Messages carved from packet captures, or stored as Outlook `.msg` files, must be
+- **Inputs:** a single message (`.eml` or raw header text), an mbox file, or stdin (`-`); the
+  library also accepts the same content as in-memory `bytes`. An input whose first line is a
+  `From ` separator is read as an mbox; any other input is read as 1 message. Messages carved from packet captures, or stored as Outlook `.msg` files, must be
   converted to `.eml` by another tool first.
 
 ## Install

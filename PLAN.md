@@ -105,7 +105,10 @@ pyproject.toml             # deps: mail-parser (pinned in Phase 0); dev: pytest
 .python-version            # 3.12
 docs/evaluation.md         # base-library evaluation; fixture and corpus parse results
 src/mailhdr/
-  __init__.py  cli.py  loader.py  model.py
+  __init__.py              # public library API: the names in __all__ (Phase 13)
+  api.py                   # iter_reports, iter_reports_bytes, analyze_bytes (Phase 13)
+  __main__.py  py.typed    # python -m mailhdr; PEP 561 marker (Phase 13)
+  cli.py  loader.py  model.py
   hops.py                  # adapter: mail-parser receiveds -> Hop; From-clause split; TLS flag; UTC dates
   auth.py  addresses.py  artifacts.py  analyze.py  _tokens.py
   output/__init__.py  output/text.py  output/json_out.py
@@ -535,3 +538,28 @@ Read first: `src/mailhdr/artifacts.py` (`url_query_params`), `README.md` (JSON L
   the 8 `tests/fixtures/*.eml` files is byte-identical before and after the change. `pip install`
   of the checkout into a new Python 3.12 venv installs a working `mailhdr` command.
 - **Exit criteria:** `uv run pytest` passes.
+
+## Phase 13: Python library API; version 0.3.0
+Read first: `src/mailhdr/cli.py` (`_Run.reports`), `src/mailhdr/loader.py`,
+`src/mailhdr/output/json_out.py`, `README.md` ("Library use").
+- [x] `loader.iter_message_sources_from_bytes(data, source_id, mbox_split, mbox_path)`: the mbox
+      detection and splitting that `iter_message_sources` runs after reading the file, so that
+      in-memory data is split the same way. `iter_message_sources` accepts `os.PathLike`.
+- [x] `api.py`: `iter_reports(path)`, `iter_reports_bytes(data, source)`, and
+      `analyze_bytes(raw, source)` build `Report` objects without exposing mail-parser's
+      `MailParser` type. They raise `LoaderError` and do not configure logging.
+      `cli._Run.reports` calls `iter_reports`.
+- [x] `json_out.report_to_dict`: the JSON Lines object as a JSON-compatible `dict`;
+      `report_to_json` is `json.dumps` of that dict.
+- [x] `mailhdr.__all__` lists the 19 public names; the submodules are documented as internal.
+- [x] `python -m mailhdr`, `py.typed`, and the hatch dynamic version read from `__version__`.
+- [x] Version 0.3.0: `__version__` and the 3 version references in `README.md`; tag `v0.3.0`
+      and GitHub release "mailhdr 0.3.0".
+- **Status: complete (2026-11-29).** `uv run pytest`: 278 passed, 4 skipped (also under
+  `unshare -rn`); with `MAILHDR_CORPUS_DIR=~/mail-corpora`: corpus tests 4 passed. The text and
+  JSON Lines output for the 17 committed fixtures in `strict` and `stdlib` modes, a stdin run,
+  and a missing-file run (210 captured stdout, stderr, and exit-code files) is byte-identical
+  before and after the change. `uv build` produces `mailhdr-0.3.0-py3-none-any.whl`, which
+  contains `py.typed` and `__main__.py`.
+- **Exit criteria:** `uv run pytest` passes, and the CLI output is byte-identical except for
+  `--version`.

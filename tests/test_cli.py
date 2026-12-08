@@ -95,6 +95,7 @@ def test_jsonl_gmail(capsys):
             "ip_class": "documentation", "free_text": False,
             "query_params": None} in obj["artifacts"]
     assert obj["message_ids"] == ["<CAF1a2b3c4d5e6f@mail.example.org>"]
+    assert obj["subjects"] == [{"raw": "Quarterly figures", "decoded": "Quarterly figures"}]
     assert (obj["mbox_from_line"], obj["mbox_offset"]) == (None, None)
     assert [h["tls"] for h in obj["hops"]] == [True, True, None]
     assert obj["headers_raw"][0] == ["Delivered-To", "alice@example.net"]

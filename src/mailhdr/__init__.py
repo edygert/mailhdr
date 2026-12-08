@@ -18,6 +18,7 @@ from mailhdr.model import (  # noqa: E402
     IpClass,
     QueryParam,
     Report,
+    Subject,
 )
 from mailhdr.output.json_out import report_to_dict, report_to_json, write_jsonl  # noqa: E402
 from mailhdr.output.text import format_report, write_text  # noqa: E402
@@ -36,6 +37,7 @@ __all__ = [
     "Address",
     "Artifact",
     "QueryParam",
+    "Subject",
     "IpClass",
     "report_to_dict",
     "report_to_json",

@@ -154,6 +154,22 @@ class Address:
 
 
 @dataclass
+class Subject:
+    """1 ``Subject`` header, in file order.
+
+    ``raw`` is the header value as written (the same string as in ``Report.headers_raw``).
+    ``decoded`` is that value unfolded (RFC 5322 section 2.2.3), with every RFC 2047 encoded
+    word decoded with its stated charset; a value with no encoded word is only unfolded.
+    ``decoded`` is None when an encoded word does not decode (its charset is unknown, or its
+    bytes are not valid in that charset), because no complete decoded text exists; ``raw``
+    keeps the value.
+    """
+
+    raw: str
+    decoded: str | None
+
+
+@dataclass
 class QueryParam:
     """1 ``&``-separated field of a URL query component (RFC 3986 section 3.4), in URL order.
 
@@ -201,13 +217,16 @@ class Report:
     """Parsed header data for one message.
 
     ``message_ids`` holds the value of every ``Message-ID`` header, in file order, with comments
-    removed; more than 1 entry means the message identifier is ambiguous. ``mbox_from_line`` is
-    the mbox separator line as written (without its line ending) and ``mbox_offset`` the byte
-    offset of that line in the input; both are None for a single-message input.
+    removed; more than 1 entry means the message identifier is ambiguous. ``subjects`` holds 1
+    ``Subject`` per ``Subject`` header, in file order; more than 1 entry means the subject is
+    ambiguous. ``mbox_from_line`` is the mbox separator line as written (without its line
+    ending) and ``mbox_offset`` the byte offset of that line in the input; both are None for a
+    single-message input.
     """
 
     source: str
     message_ids: list[str] = field(default_factory=list)
+    subjects: list[Subject] = field(default_factory=list)
     mbox_from_line: str | None = None
     mbox_offset: int | None = None
     hops: list[Hop] = field(default_factory=list)

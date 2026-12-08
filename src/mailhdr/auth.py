@@ -153,10 +153,28 @@ def decode_encoded_words(value: str) -> str | None:
     """
     if _ENCODED_WORD_RE.search(value) is None:
         return None
+    return _decode_words(value)[0]
+
+
+def decode_header_text(value: str) -> str | None:
+    """``value`` unfolded, with every RFC 2047 encoded word decoded; None when any encoded word
+    does not decode (unknown charset, or bytes not valid in that charset).
+
+    A value with no encoded word is returned unfolded and otherwise unchanged. Decoding follows
+    ``decode_encoded_words``.
+    """
+    text, complete = _decode_words(value)
+    return text if complete else None
+
+
+def _decode_words(value: str) -> tuple[str, bool]:
+    """``value`` unfolded with its encoded words decoded, and whether every encoded word
+    decoded; a word that does not decode is kept as written."""
     value = unfold(value)
     out: list[str] = []
     pos = 0
     previous_decoded = False
+    complete = True
     for m in _ENCODED_WORD_FULL_RE.finditer(value):
         between = value[pos : m.start()]
         decoded = _decode_word(m)
@@ -165,9 +183,10 @@ def decode_encoded_words(value: str) -> str | None:
         out.append(between)
         out.append(decoded if decoded is not None else m.group(0))
         previous_decoded = decoded is not None
+        complete = complete and decoded is not None
         pos = m.end()
     out.append(value[pos:])
-    return "".join(out)
+    return "".join(out), complete
 
 
 def _unquote(value: str) -> str:

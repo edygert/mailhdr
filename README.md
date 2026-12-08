@@ -241,6 +241,7 @@ wall-clock time written in the header, with no offset. IP addresses are strings.
 |---|---|
 | `source` | The input path, or `-` for stdin. For an mbox, `PATH#N`, where N is the message number counted from 1. |
 | `message_ids` | The value of every `Message-ID` header, in file order, with comments removed. More than 1 entry means the message identifier is ambiguous; an empty list means the message has none. |
+| `subjects` | 1 object per `Subject` header, in file order: `raw decoded`. `raw` is the value as written. `decoded` is the value unfolded, with every RFC 2047 encoded word decoded with its stated charset; it is `null` when an encoded word does not decode (unknown charset, or bytes not valid in that charset). More than 1 entry means the subject is ambiguous; an empty list means the message has none. |
 | `mbox_from_line`, `mbox_offset` | For a message from an mbox: the separator line as written (without its line ending) and its byte offset in the input, so that the split can be checked against the input file. `null` for a single message. |
 | `hops` | 1 object per Received header, oldest first: `index raw from_helo from_rdns from_ip from_comments by_host with_proto tls tls_evidence id for_addr timestamp timestamp_raw delay_s parse_errors` |
 | `auth` | 1 object per recorded result: `source_header method result raw recorded_by method_version reason properties duplicate_properties arc_instance lenient header_index verified` |
@@ -362,7 +363,7 @@ Public API (the names in `mailhdr.__all__`):
 | `iter_reports(path, mbox_split="strict")` | Yield 1 `Report` per message in a file; `-` reads stdin. An mbox is detected and split as the CLI does, and `Report.source` is `path#N` |
 | `iter_reports_bytes(data, source="<bytes>", mbox_split="strict")` | The same for in-memory bytes; `Report.source` is `source` or `source#N` |
 | `analyze_bytes(raw, source="<bytes>")` | The `Report` for 1 message; no mbox detection |
-| `Report`, `Hop`, `AuthResult`, `DkimSig`, `Address`, `Artifact`, `QueryParam`, `IpClass` | The result dataclasses and enum (`src/mailhdr/model.py`) |
+| `Report`, `Hop`, `AuthResult`, `DkimSig`, `Address`, `Artifact`, `QueryParam`, `Subject`, `IpClass` | The result dataclasses and enum (`src/mailhdr/model.py`) |
 | `report_to_dict(report)` / `report_to_json(report)` | The JSON Lines object as a JSON-compatible `dict` / as a compact JSON string. `json.loads(report_to_json(r)) == report_to_dict(r)` |
 | `write_jsonl(reports, out)` / `write_text(reports, out)` / `format_report(report)` | The CLI's 2 output formats, written to a text stream or returned as a string |
 | `MboxSplit` | `STRICT` / `STDLIB`, the 2 `--mbox-split` modes |

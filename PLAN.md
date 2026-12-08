@@ -168,7 +168,8 @@ Read first: `PLAN.md`, `docs/evaluation.md`.
   - `Report(source, message_id, hops, auth, dkim, addresses, artifacts, headers_raw)` (`Address` and
     `Report.addresses` are added in Phase 4; Phase 10 replaces `message_id` with `message_ids` and
     adds `mbox_from_line` and `mbox_offset`, and adds fields to `Hop`, `AuthResult`, `DkimSig`,
-    and `Artifact`; Phase 12 adds `Artifact.query_params`; `src/mailhdr/model.py` and
+    and `Artifact`; Phase 12 adds `Artifact.query_params`; Phase 14 adds `Subject` and
+    `Report.subjects`; `src/mailhdr/model.py` and
     `README.md` list the current fields)
 - [x] `loader.py`: `iter_messages(path) -> Iterator[(source_id, bytes)]`.
   - Read files as bytes.
@@ -563,3 +564,20 @@ Read first: `src/mailhdr/cli.py` (`_Run.reports`), `src/mailhdr/loader.py`,
   contains `py.typed` and `__main__.py`.
 - **Exit criteria:** `uv run pytest` passes, and the CLI output is byte-identical except for
   `--version`.
+
+## Phase 14: Decoded Subject in JSON Lines; version 0.4.0
+Read first: `src/mailhdr/auth.py` (`decode_encoded_words`), `src/mailhdr/analyze.py`
+(`message_ids`), `README.md` (JSON Lines fields).
+- [x] `auth.decode_header_text(value)`: the value unfolded, with every RFC 2047 encoded word
+      decoded with its stated charset; None when any encoded word does not decode (unknown
+      charset, or bytes not valid in that charset). `decode_encoded_words` shares its decoding
+      loop and returns the same results as before.
+- [x] `Subject(raw, decoded)` and `Report.subjects`: 1 entry per `Subject` header, in file
+      order; more than 1 entry means the subject is ambiguous. `raw` is the value as written;
+      `decoded` is `decode_header_text(raw)`. JSON Lines only; the text report is unchanged.
+- [x] `Subject` added to `mailhdr.__all__` (20 public names); README JSON Lines table and
+      public API table.
+- [x] Version 0.4.0: `__version__` and the 3 version references in `README.md`.
+- **Status: complete (2026-12-08).** `uv run pytest`: 279 passed, 4 skipped. The text report of
+  the 8 `tests/fixtures/*.eml` files is byte-identical before and after the change.
+- **Exit criteria:** `uv run pytest` passes, and the text report is byte-identical.

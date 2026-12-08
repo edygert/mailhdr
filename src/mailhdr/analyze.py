@@ -6,10 +6,10 @@ from mailparser import MailParser
 
 from mailhdr._tokens import strip_comments, unfold
 from mailhdr.addresses import addresses_from_headers
-from mailhdr.auth import auth_from_headers
+from mailhdr.auth import auth_from_headers, decode_header_text
 from mailhdr.hops import hops_from_parsed
 from mailhdr.artifacts import extract_artifacts
-from mailhdr.model import Report
+from mailhdr.model import Report, Subject
 
 
 def message_ids(headers: list[tuple[str, str]]) -> list[str]:
@@ -20,6 +20,15 @@ def message_ids(headers: list[tuple[str, str]]) -> list[str]:
             if text := strip_comments(unfold(value)):
                 out.append(text)
     return out
+
+
+def subjects(headers: list[tuple[str, str]]) -> list[Subject]:
+    """1 ``Subject`` per ``Subject`` header, in file order: the raw value and its decoded text."""
+    return [
+        Subject(raw=value, decoded=decode_header_text(value))
+        for name, value in headers
+        if name.strip().lower() == "subject"
+    ]
 
 
 def analyze(
@@ -39,6 +48,7 @@ def analyze(
     return Report(
         source=source,
         message_ids=message_ids(headers),
+        subjects=subjects(headers),
         mbox_from_line=mbox_from_line,
         mbox_offset=mbox_offset,
         hops=hops,

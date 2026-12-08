@@ -577,7 +577,8 @@ Read first: `src/mailhdr/auth.py` (`decode_encoded_words`), `src/mailhdr/analyze
       `decoded` is `decode_header_text(raw)`. JSON Lines only; the text report is unchanged.
 - [x] `Subject` added to `mailhdr.__all__` (20 public names); README JSON Lines table and
       public API table.
-- [x] Version 0.4.0: `__version__` and the 3 version references in `README.md`.
+- [x] Version 0.4.0: `__version__` and the 3 version references in `README.md`; tag `v0.4.0`
+      and GitHub release "mailhdr 0.4.0".
 - **Status: complete (2026-12-08).** `uv run pytest`: 279 passed, 4 skipped. The text report of
   the 8 `tests/fixtures/*.eml` files is byte-identical before and after the change.
 - **Exit criteria:** `uv run pytest` passes, and the text report is byte-identical.

@@ -599,7 +599,12 @@ Read first: `src/mailhdr/loader.py` (`header_fields`), `src/mailhdr/output/text.
       shows (not Message-ID, Date, Subject, Received, an address header, or an authentication
       header that yielded a result or signature), value whitespace-collapsed. With it the text
       report shows the content of every `headers_raw` field.
-- [x] Version 0.5.0: `__version__` and the 3 version references in `README.md`.
+- [x] Version 0.5.0: `__version__` and the 3 version references in `README.md`; tag `v0.5.0`
+      and GitHub release "mailhdr 0.5.0".
+- **Status: complete (2026-12-08).** `uv run pytest`: 283 passed, 4 skipped. The text report of
+  the 8 `tests/fixtures/*.eml` files is the 0.4.0 report with the `OTHER HEADERS` section
+  appended; the JSON Lines output of the committed fixtures differs only by the leading
+  whitespace of `headers_raw`, `hops[].raw`, `addresses[].raw`, and `subjects[].raw` values.
 - **Exit criteria:** `uv run pytest` passes; the text report differs from 0.4.0 only by the
   added `OTHER HEADERS` section; the JSON Lines output differs only by the leading whitespace of
   the `raw` values.

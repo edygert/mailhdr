@@ -646,8 +646,8 @@ Read first: `src/mailhdr/cli.py` (`read_list`, `_Run`), `src/mailhdr/loader.py`
       constraints (`-r`; `-0` or `-d '\n'`; no `-o` with batches; no `-P` into 1 pipe, because
       a JSON line can exceed the 4,096-byte `PIPE_BUF`).
 - [x] Version 0.6.0: `__version__` and the 3 version references in `README.md`.
-- [ ] Tag `v0.6.0` and GitHub release "mailhdr 0.6.0".
-- **Status: complete except the tag and release (2026-12-09).** `uv run pytest`: 306 passed,
+- [x] Tag `v0.6.0` and GitHub release "mailhdr 0.6.0".
+- **Status: complete (2026-12-09).** `uv run pytest`: 306 passed,
   4 skipped. The text and JSON Lines output of the 8 `tests/fixtures/*.eml` and 2
   `tests/fixtures/*.mbox` files is byte-identical to 0.5.1. `find tests/fixtures -type f | sort
   | mailhdr -f jsonl --files-from -` output is byte-identical to the same list passed through

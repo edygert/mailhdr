@@ -1,29 +1,31 @@
 # Importing mailhdr JSON Lines output into DuckDB
 
-This document lists the steps to load `mailhdr -f jsonl` output into a new DuckDB database file
-and query it with SQL. The steps were tested with DuckDB 2.0.1 (CLI and Python package) and
-mailhdr 0.5.0.
+These steps load `mailhdr -f jsonl` output into a DuckDB database file, 1 table row per message.
+They were tested with DuckDB 2.0.1 and mailhdr 0.5.0.
 
-## 1. Generate the JSON Lines file
+## 1. Write the JSON Lines file
 
 ```sh
-mailhdr -f jsonl -o messages.jsonl /path/to/mail/*.eml
-mailhdr -f jsonl -o messages.jsonl mailbox.mbox
+cd /path/to/mail
+mailhdr -f jsonl -o ../messages.jsonl *.eml
 ```
 
-Each line of `messages.jsonl` is 1 message. The `source` value of each line is the input path as
-given on the command line, so run `mailhdr` from the directory whose relative paths you want
-stored (for example `cd /path/to/mail && mailhdr -f jsonl -o ../messages.jsonl *.eml`). For an
-mbox, `source` is `PATH#N`, where N is the message number counted from 1.
+`mailhdr` writes 1 line per message. The `source` field of each line is the path as given on the
+command line; with the commands above, it is the file name (`message1.eml`). For an mbox input,
+`source` is `PATH#N`, where N is the message number counted from 1.
 
-Keep `messages.jsonl` after the import: it is the unmodified `mailhdr` output, and step 3 refers
-to it.
+Keep `messages.jsonl`. Step 3, when it is needed, writes a modified copy, and only the original
+file shows which characters were raw bytes.
 
-## 2. Create the database
+## 2. Create the table
+
+Open a new database file:
 
 ```sh
 duckdb messages.duckdb
 ```
+
+Create the table `msgs` from the JSON Lines file:
 
 ```sql
 CREATE TABLE msgs AS
@@ -33,159 +35,124 @@ FROM read_json_auto('messages.jsonl',
                     sample_size = -1);
 ```
 
-- `format = 'newline_delimited'`: 1 JSON object per line.
-- `sample_size = -1`: DuckDB infers each column's type from every record. By default it reads
-  only the first 20,480 records, and a value in a later record that does not fit the inferred
-  type fails the import.
+- `format = 'newline_delimited'`: each line is 1 JSON object.
+- `sample_size = -1`: DuckDB chooses each column's type after reading every record. The default
+  is the first 20,480 records; with the default, a later value that does not fit the chosen type
+  stops the import with an error.
 
-The result is 1 row per message. If the statement succeeds, go to step 4. If it fails with
-`Malformed JSON ... invalid high surrogate in string`, do step 3.
+If the statement fails with `Malformed JSON ... invalid high surrogate in string`, do step 3.
+Otherwise go to step 4.
 
-## 3. Convert lone surrogate escapes (only when step 2 fails)
+## 3. Rewrite raw-byte escapes (only if step 2 fails)
 
-`mailhdr` decodes each raw header byte 0x80..0xFF as the lone surrogate U+DC80..U+DCFF and
-writes it in JSON as the escape `\udc80`..`\udcff` (see "JSON Lines" in `README.md`). DuckDB
-rejects a lone surrogate escape as malformed JSON and imports none of the file. A surrogate pair
-(for example `👩`, the JSON escape of U+1F469) is valid JSON and is accepted. A file
-whose raw headers are all 7-bit ASCII contains no lone surrogate escape.
+`mailhdr` writes each header byte 0x80..0xFF as a JSON escape in the range `\udc80`..`\udcff`
+(see "JSON Lines" in `README.md`). These escapes are lone surrogates, which DuckDB rejects as
+malformed JSON; 1 such escape anywhere in the file stops the whole import. A file whose headers
+contain only 7-bit ASCII bytes has none of these escapes.
 
-Do not use `ignore_errors = true` for this: it drops every message whose line contains a lone
-surrogate escape, and the database then holds fewer rows than the JSON Lines file.
+Do not set `ignore_errors = true` to get past the error. It skips every line that contains one of
+these escapes, so the table silently holds fewer messages than the file.
 
-The script below writes a copy of the file in which each lone surrogate U+DC80..U+DCFF is
-replaced by its 6-character escape text, for example the text `\udce9` for raw byte 0xE9. Every
-other value is unchanged. It adds the key `jsonl_surrogates_rewritten` to each record: `true`
-when the record contained at least 1 lone surrogate, `false` otherwise. It prints the number of
-records rewritten. Save it as `rewrite_surrogates.py` in a directory other than the one that
-holds the mail:
-
-```python
-import json
-import re
-import sys
-
-LONE = re.compile(r"[\udc80-\udcff]")
-
-
-def fix(value):
-    if isinstance(value, str):
-        return LONE.sub(lambda m: "\\u%04x" % ord(m.group()), value)
-    if isinstance(value, list):
-        return [fix(item) for item in value]
-    if isinstance(value, dict):
-        return {fix(key): fix(item) for key, item in value.items()}
-    return value
-
-
-rewritten = 0
-with open(sys.argv[1], encoding="utf-8") as src, \
-        open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for line in src:
-        record = json.loads(line)
-        fixed = fix(record)
-        changed = fixed != record
-        rewritten += changed
-        fixed["jsonl_surrogates_rewritten"] = changed
-        dst.write(json.dumps(fixed, ensure_ascii=True) + "\n")
-print(f"{rewritten} records rewritten", file=sys.stderr)
-```
+`scripts/rewrite-surrogates.py` copies the file and replaces each raw-byte escape with the same
+6 characters as plain text: raw byte 0xE9 becomes the text `\udce9`. It adds the field
+`jsonl_surrogates_rewritten` to each record, `true` if the record had at least 1 replacement.
+It needs only Python 3.
 
 ```sh
-python3 -I rewrite_surrogates.py messages.jsonl messages.duckdb-input.jsonl
+python3 -I scripts/rewrite-surrogates.py messages.jsonl messages-rewritten.jsonl
 ```
 
-Then run step 2 with `messages.duckdb-input.jsonl` in place of `messages.jsonl`.
+Then repeat step 2 with `messages-rewritten.jsonl` in place of `messages.jsonl`.
 
-Constraint: in the database, the 6-character text `\udcXX` has 2 possible origins: raw byte
-0xXX, or header text that literally contained the characters `\udcXX`. The 2 cases are
-distinguishable only in the original `messages.jsonl`, where a raw byte is the escape `\udcXX`
-and literal text is `\\udcXX`. The `jsonl_surrogates_rewritten` column limits the check to the
-rows that are `true`.
+Constraint: after the rewrite, the text `\udce9` in the table is either raw byte 0xE9 or a header
+that contained the characters `\udce9` as written. `messages.jsonl` tells the 2 apart: a raw byte
+is written there as `\udce9`, and the literal text as `\\udce9`. Only rows with
+`jsonl_surrogates_rewritten = true` can contain a raw byte.
 
-## 4. Check the import
+## 4. Check the row count
 
 ```sql
-SELECT count(*) FROM msgs;   -- equals the line count of the JSON Lines file (wc -l)
-DESCRIBE msgs;
+SELECT count(*) FROM msgs;
 ```
+
+The count equals the number of lines in the JSON Lines file (`wc -l messages.jsonl`).
 
 ## The `msgs` table
 
-The table has 1 row per message, and 1 column per top-level key of the JSON Lines record.
-`source` is a single value; every other column except `mbox_from_line` and `mbox_offset` is a
-list. The meaning of every field is in "JSON Lines" in `README.md`.
+Each JSON Lines field is 1 column. `README.md` ("JSON Lines") defines every field.
 
-| Column | DuckDB type | 1 list item is |
+| Column | DuckDB type | Holds |
 |---|---|---|
-| `source` | `VARCHAR` | (not a list) the input path |
-| `message_ids` | `VARCHAR[]` | 1 `Message-ID` value |
-| `subjects` | `STRUCT(raw, decoded)[]` | 1 `Subject` header |
-| `mbox_from_line`, `mbox_offset` | `VARCHAR`, `BIGINT`; `NULL` when every input is a single message | (not a list) the mbox separator line and its byte offset |
-| `hops` | `STRUCT(...)[]` | 1 `Received` header, oldest first |
-| `auth` | `STRUCT(...)[]`; `JSON[]` when no message has a result | 1 recorded authentication result |
-| `dkim` | `STRUCT(...)[]` | 1 `DKIM-Signature` header |
-| `addresses` | `STRUCT(...)[]` | 1 mailbox in an address header |
-| `artifacts` | `STRUCT(...)[]` | 1 extracted `(type, value)` pair |
-| `headers_raw` | `VARCHAR[][]` | 1 header as `[name, raw value]` |
-| `jsonl_surrogates_rewritten` | `BOOLEAN` | (not a list) present only when step 3 was used |
+| `source` | `VARCHAR` | the input path |
+| `message_ids` | `VARCHAR[]` | 1 item per `Message-ID` header |
+| `subjects` | `STRUCT(raw, decoded)[]` | 1 item per `Subject` header |
+| `mbox_from_line` | `VARCHAR` | the mbox separator line |
+| `mbox_offset` | `BIGINT` | the byte offset of that line in the mbox |
+| `hops` | `STRUCT(...)[]` | 1 item per `Received` header, oldest first |
+| `auth` | `STRUCT(...)[]` | 1 item per recorded authentication result |
+| `dkim` | `STRUCT(...)[]` | 1 item per `DKIM-Signature` header |
+| `addresses` | `STRUCT(...)[]` | 1 item per mailbox in an address header |
+| `artifacts` | `STRUCT(...)[]` | 1 item per extracted `(type, value)` pair |
+| `headers_raw` | `VARCHAR[][]` | 1 item per header: `[name, raw value]` |
+| `jsonl_surrogates_rewritten` | `BOOLEAN` | exists only if step 3 was used |
 
-DuckDB infers each type from the values present in the file, so 2 types depend on the input:
+DuckDB chooses each type from the values in the file, so 2 cases give other types:
 
-- A list that is empty in every record (for example `auth` when no message has an
-  `Authentication-Results`, `ARC-*`, or `Received-SPF` header) has the type `JSON[]`, because no
-  item exists to infer a `STRUCT` from.
-- A field that is `null` in every record has the type `NULL` (for example `mbox_from_line` and
-  `mbox_offset` when every input is a single message, or `auth[].method_version` when no result
-  states a version).
+- A field that is `null` in every record gets the type `NULL`. Examples: `mbox_from_line` and
+  `mbox_offset` when no input is an mbox; `auth[].method_version` when no result states a
+  version.
+- A list that is empty in every record gets the type `JSON[]`. Example: `auth` when no message
+  has an `Authentication-Results`, `ARC-*`, or `Received-SPF` header.
 
-When the input has authentication results, `auth` is a `STRUCT` list whose `properties` and
-`duplicate_properties` are `MAP(VARCHAR, VARCHAR)` and `MAP(VARCHAR, JSON)`; a property is read
-with `r.properties['header.d']`.
+`auth[].properties` is a `MAP(VARCHAR, VARCHAR)`; read 1 property with
+`r.properties['header.d']`.
 
 ## Timestamps
 
-`hops[].timestamp`, `dkim[].signed_at`, and `dkim[].expires_at` are ISO 8601 strings in the
-JSON Lines file. A timestamp whose date states an offset or a known zone name is written in UTC
-with `+00:00`; any other timestamp is the wall-clock time as written, with no offset (see the
-`received_date_*` parse error codes in `README.md`).
+In the JSON Lines file, `hops[].timestamp`, `dkim[].signed_at`, and `dkim[].expires_at` are
+strings. `mailhdr` converts a timestamp to UTC (`+00:00` suffix) when its date states an offset or
+a known zone name. Otherwise it writes the time as written, with no offset; `README.md` lists the
+`received_date_*` parse errors that mark these.
 
-DuckDB's type for each of these fields depends on the strings in the file:
+The DuckDB type of each field depends on which kinds of strings the file holds:
 
-- Every non-null value ends in `+00:00`: the type is `TIMESTAMP WITH TIME ZONE`. DuckDB stores
-  the instant and displays it in the session time zone (`SELECT current_setting('TimeZone')`),
-  so `2023-01-05T18:48:03+00:00` is shown as `2023-01-05 13:48:03-05` when the session zone is
-  `America/New_York`. Run `SET TimeZone = 'UTC';` to display UTC.
-- The field mixes values with `+00:00` and values with no offset: the type is `VARCHAR`, and each
-  value is the string as `mailhdr` wrote it. DuckDB assigns no offset to the values that have
-  none. Cast only the values that end in `+00:00`, for example
+| Non-null values in the field | DuckDB type |
+|---|---|
+| all end in `+00:00` | `TIMESTAMP WITH TIME ZONE` |
+| all have no offset | `TIMESTAMP` |
+| both kinds | `VARCHAR` |
+
+- `TIMESTAMP WITH TIME ZONE` values are displayed in the session time zone. In a session set to
+  `America/New_York`, `2023-01-05T18:48:03+00:00` is displayed as `2023-01-05 13:48:03-05`. Run
+  `SET TimeZone = 'UTC';` to display UTC.
+- In a `VARCHAR` field, DuckDB assigns no offset to the values without one. To compare times,
+  convert only the values that have one:
   `CASE WHEN h.timestamp LIKE '%+00:00' THEN h.timestamp::TIMESTAMPTZ END`.
-- Every non-null value has no offset: the type is `TIMESTAMP` (without time zone), the
-  wall-clock time as written.
 
-The offset that the header itself states is kept only in `hops[].timestamp_raw`.
+`hops[].timestamp_raw` holds the date as the header wrote it, including its original offset.
 
 ## Querying list columns
 
-`unnest` turns each item of a list into its own row; `t(a)` names the item, and `a.field` reads
-a `STRUCT` field:
+`unnest` produces 1 row per list item. In `unnest(m.addresses) t(a)`, `a` is the item, and
+`a.address` is one of its fields.
 
 ```sql
--- every address, 1 row per (message, address)
+-- every address: 1 row per (message, address)
 SELECT m.source, a.header, a.display_name, a.address
 FROM msgs m, unnest(m.addresses) t(a);
 
--- From domains by message count (domains compare case-insensitively)
+-- message count per From domain (domain names are case-insensitive)
 SELECT lower(a.domain) AS from_domain, count(*) AS messages
 FROM msgs, unnest(addresses) t(a)
 WHERE a.header = 'From'
 GROUP BY 1 ORDER BY 2 DESC;
 
--- every Received hop
+-- every Received hop, in order
 SELECT m.source, h.index, h.from_ip, h.from_rdns, h.by_host, h.timestamp, h.timestamp_raw
 FROM msgs m, unnest(m.hops) t(h)
 ORDER BY m.source, h.index;
 
--- global IP artifacts by message count
+-- message count per global IP address
 SELECT a.value, count(*) AS messages
 FROM msgs, unnest(artifacts) t(a)
 WHERE a.type = 'ip' AND a.ip_class = 'global'
@@ -196,16 +163,18 @@ SELECT m.source, r.source_header, r.method, r.result, r.recorded_by
 FROM msgs m, unnest(m.auth) t(r);
 ```
 
-Without `unnest`, a list is read with list functions: `len(hops)` is the item count,
-`subjects[1].decoded` is the first item (lists are indexed from 1), and
-`list_transform(addresses, x -> x.address)` is the list of addresses of 1 message.
+List functions read a list without `unnest`:
 
-Header names in `addresses[].header` and `headers_raw` are stored as written in the message
-(`From`, `To`, `CC`); compare with `lower(a.header) = 'cc'` to match every spelling.
+- `len(hops)`: the number of items.
+- `subjects[1].decoded`: a field of the first item. Lists are indexed from 1.
+- `list_transform(addresses, x -> x.address)`: 1 field from every item, as a list.
+
+`addresses[].header` and the names in `headers_raw` keep the letter case of the message (`CC`
+in one message, `Cc` in another). `lower(a.header) = 'cc'` matches both.
 
 ## Database file lock
 
-A DuckDB process that opens a database file for writing holds a lock on it, and a second process
-cannot open the file, even with `duckdb -readonly`, until the first process exits. Close the
-interactive `duckdb` session before running a query from a script, or open the file read-only in
-every process that only queries it.
+While 1 process has a database file open for writing, no other process can open it, not even
+with `duckdb -readonly`. Exit the interactive `duckdb` session before querying the file from
+another process. Any number of processes can open the file at once if all of them use
+`-readonly`.

@@ -19,7 +19,6 @@ from mailhdr.loader import (
     MessageSource,
     iter_message_sources,
     iter_message_sources_from_bytes,
-    parse_message,
 )
 from mailhdr.model import Report
 
@@ -30,7 +29,7 @@ def _reports(sources: Iterable[MessageSource]) -> Iterator[Report]:
     for source in sources:
         yield analyze(
             source.source_id,
-            parse_message(source.raw),
+            source.raw,
             source.mbox_from_line,
             source.mbox_offset,
         )
@@ -42,7 +41,7 @@ def analyze_bytes(raw: bytes, source: str = BYTES_SOURCE) -> Report:
     ``raw`` is not checked for mbox format; use ``iter_reports_bytes`` for data that may be an
     mbox. ``source`` becomes ``Report.source``.
     """
-    return analyze(source, parse_message(raw))
+    return analyze(source, raw)
 
 
 def iter_reports(

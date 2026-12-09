@@ -22,8 +22,8 @@ from mailhdr.model import IpClass
 
 
 def _fixture(name):
-    [(source, _, parsed)] = list(iter_parsed(str(FIXTURES / name)))
-    return analyze(source, parsed)
+    [(source, raw, _parsed)] = list(iter_parsed(str(FIXTURES / name)))
+    return analyze(source, raw)
 
 
 @pytest.mark.parametrize(

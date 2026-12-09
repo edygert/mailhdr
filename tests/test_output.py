@@ -2,10 +2,16 @@ import json
 from datetime import datetime, timezone
 
 from mailhdr.analyze import analyze
-from mailhdr.loader import parse_message
 from mailhdr.output import escape_undecodable
 from mailhdr.output.json_out import report_to_json
-from mailhdr.output.text import format_delay, format_report, format_time, sanitize, truncate
+from mailhdr.output.text import (
+    format_delay,
+    format_report,
+    format_time,
+    other_headers,
+    sanitize,
+    truncate,
+)
 
 HOSTILE = (
     b"From: \xff\xfe Bob <bob@example.org>\n"
@@ -51,7 +57,7 @@ def test_format_time_and_delay():
 
 
 def test_text_report_escapes_hostile_values():
-    text = format_report(analyze("x", parse_message(HOSTILE)))
+    text = format_report(analyze("x", HOSTILE))
     assert "\x1b" not in text and RLO not in text
     assert "\\xff\\xfe Bob" in text
     assert "\\u202eevil" in text  # valid UTF-8 bytes decoded, then the override escaped
@@ -59,20 +65,20 @@ def test_text_report_escapes_hostile_values():
 
 
 def test_jsonl_is_ascii_and_round_trips_undecodable_bytes():
-    line = report_to_json(analyze("x", parse_message(HOSTILE)))
+    line = report_to_json(analyze("x", HOSTILE))
     assert line.isascii() and "\n" not in line
     obj = json.loads(line)
     assert obj["addresses"][0]["display_name"] == "\udcff\udcfe Bob"
-    assert ["Subject", "a\x1b[31mred"] in obj["headers_raw"]
+    assert ["Subject", " a\x1b[31mred"] in obj["headers_raw"]
 
 
 def test_text_no_received_header():
-    report = analyze("x", parse_message(b"From: a@example.org\n\nbody\n"))
+    report = analyze("x", b"From: a@example.org\n\nbody\n")
     assert "RECEIVED  none (no Received header)" in format_report(report)
 
 
 def test_text_hop_flags_are_inside_the_hop():
-    report = analyze("x", parse_message(
+    report = analyze("x", (
         b"Received: from a.example ([192.0.2.1]) by b.example; 08/22/2002 13:51:37\n"
         b"From: a@example.org\n\nbody\n"
     ))
@@ -85,7 +91,7 @@ def test_text_hop_flags_are_inside_the_hop():
 
 def test_text_long_values_truncated_with_omitted_count():
     long_host = "a" * 60 + ".example.org"  # 72 characters
-    report = analyze("x", parse_message(
+    report = analyze("x", (
         f"Received: from {long_host} ([192.0.2.1]) by {long_host} with ESMTP;"
         f" Wed, 1 Jan 2020 10:11:12 +0000\nX-Originating-IP: [192.0.2.9]\n"
         f"From: a@{long_host}\nSubject: {'s' * 150}\n\nbody\n".encode()
@@ -104,3 +110,34 @@ def test_text_long_values_truncated_with_omitted_count():
 def test_truncate():
     assert truncate("abcdef", 6) == "abcdef"
     assert truncate("a" * 40, 20) == "a" * 6 + "...(+34 chars)"
+
+
+def test_text_other_headers_lists_the_headers_no_section_shows():
+    report = analyze("x", (
+        b"Received: from a.example ([192.0.2.1]) by b.example; Wed, 1 Jan 2020 10:11:12 +0000\n"
+        b"Authentication-Results: mx.example; spf=pass smtp.mailfrom=a.example\n"
+        b"Authentication-Results: mx.example; none\n"
+        b"X-Rules: \n \t0-0-0\n"
+        b"X-Empty:\n"
+        b"User-Agent:  Mailer/1.0\n"
+        b"From: a@example.org\nSubject: s\nDate: Wed, 1 Jan 2020 10:11:12 +0000\n"
+        b"Message-ID: <m@example.org>\n\nbody\n"
+    ))
+    lines = format_report(report).splitlines()
+    start = lines.index("OTHER HEADERS  4; header text as written, whitespace collapsed")
+    # The Authentication-Results header that yielded no result is listed; the one that did is
+    # shown under AUTHENTICATION RESULTS. Headers whose values are artifacts are still listed.
+    assert lines[start + 1:] == [
+        "  Authentication-Results  mx.example; none",
+        "  X-Rules                 0-0-0",
+        "  X-Empty                 (empty)",
+        "  User-Agent              Mailer/1.0",
+    ]
+    assert [n for n, _ in other_headers(report)] == [
+        "Authentication-Results", "X-Rules", "X-Empty", "User-Agent"
+    ]
+
+
+def test_text_other_headers_none():
+    report = analyze("x", b"From: a@example.org\n\nbody\n")
+    assert format_report(report).splitlines()[-1] == "OTHER HEADERS  none"

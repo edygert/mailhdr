@@ -30,6 +30,8 @@ import re
 import sys
 import tempfile
 from collections.abc import Iterator
+from email.policy import Compat32
+from email.parser import BytesParser
 from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple
@@ -220,6 +222,53 @@ def iter_messages(
 def parse_message(raw: bytes) -> MailParser:
     """Parse one message with mail-parser."""
     return mailparser.parse_from_bytes(raw)
+
+
+def _strip_line_end(value: str) -> str:
+    """``value`` without its final line terminator (CRLF, LF, or CR), if it has one."""
+    if value.endswith("\r\n"):
+        return value[:-2]
+    if value.endswith(("\n", "\r")):
+        return value[:-1]
+    return value
+
+
+class _VerbatimCompat32(Compat32):
+    """``compat32`` with every header value kept as written.
+
+    ``Compat32.header_source_parse`` removes the leading space, tab, CR, and LF characters of a
+    value, and every trailing CR and LF. This policy removes only the line terminator that ends
+    the field (RFC 5322 section 2.2: the field body is everything after the colon, up to the
+    CRLF that ends the field). The header lines are split by the same ``email.feedparser`` code
+    that mail-parser uses, so the fields correspond 1 to 1 to ``Message.raw_items()``.
+    """
+
+    def header_source_parse(self, sourcelines: list[str]) -> tuple[str, str]:
+        name, value = sourcelines[0].split(":", 1)
+        return name, _strip_line_end("".join((value, *sourcelines[1:])))
+
+
+_VERBATIM = _VerbatimCompat32()
+
+
+def header_fields(raw: bytes, parsed: MailParser) -> list[tuple[str, str]]:
+    """The (name, value) pair of every header field of ``raw``, in file order, with each value
+    exactly as written after the colon (leading whitespace and folds kept; the CRLF that ends the
+    field removed). A byte 0x80..0xFF is a lone surrogate, as in ``Message.raw_items()``.
+
+    The fields are checked against ``parsed.message.raw_items()``: the same names, and values
+    that are equal after ``Compat32`` stripping. If any field differs, the ``raw_items()`` values
+    are returned, so that ``header_index`` positions always refer to mail-parser's list.
+    """
+    stripped = [(name, str(value)) for name, value in parsed.message.raw_items()]
+    verbatim = BytesParser(policy=_VERBATIM).parsebytes(raw, headersonly=True).raw_items()
+    verbatim = [(name, str(value)) for name, value in verbatim]
+    if len(verbatim) != len(stripped) or any(
+        vn != sn or vv.lstrip(" \t\r\n").rstrip("\r\n") != sv
+        for (vn, vv), (sn, sv) in zip(verbatim, stripped)
+    ):
+        return stripped
+    return verbatim
 
 
 def iter_parsed(

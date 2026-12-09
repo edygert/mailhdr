@@ -582,3 +582,24 @@ Read first: `src/mailhdr/auth.py` (`decode_encoded_words`), `src/mailhdr/analyze
 - **Status: complete (2026-12-08).** `uv run pytest`: 279 passed, 4 skipped. The text report of
   the 8 `tests/fixtures/*.eml` files is byte-identical before and after the change.
 - **Exit criteria:** `uv run pytest` passes, and the text report is byte-identical.
+
+## Phase 15: OTHER HEADERS text section; verbatim header values; version 0.5.0
+Read first: `src/mailhdr/loader.py` (`header_fields`), `src/mailhdr/output/text.py`
+(`other_headers`), `README.md` (text report sections, JSON Lines fields).
+- [x] `loader.header_fields(raw, parsed)`: re-splits the header bytes with `email.feedparser`
+      and a `compat32` subclass whose `header_source_parse` removes only the line terminator
+      that ends the field, so each value keeps its leading whitespace and folds. The fields are
+      checked against `Message.raw_items()` (same names, equal values after `compat32`
+      stripping); on any difference the `raw_items()` values are used, so `header_index` keeps
+      referring to mail-parser's list.
+- [x] `analyze(source, raw, ...)` takes the message bytes and parses them; `headers_raw`,
+      `hops[].raw`, `addresses[].raw`, and `subjects[].raw` are the verbatim values.
+      `subjects[].decoded` has the leading whitespace removed, as before.
+- [x] Text report section 7, `OTHER HEADERS`: every header whose content no earlier section
+      shows (not Message-ID, Date, Subject, Received, an address header, or an authentication
+      header that yielded a result or signature), value whitespace-collapsed. With it the text
+      report shows the content of every `headers_raw` field.
+- [x] Version 0.5.0: `__version__` and the 3 version references in `README.md`.
+- **Exit criteria:** `uv run pytest` passes; the text report differs from 0.4.0 only by the
+  added `OTHER HEADERS` section; the JSON Lines output differs only by the leading whitespace of
+  the `raw` values.

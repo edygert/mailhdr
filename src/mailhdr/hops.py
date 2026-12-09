@@ -53,7 +53,7 @@ This module records parse results only. It determines no anomalies.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from ipaddress import ip_address
@@ -574,14 +574,19 @@ def build_hops(
     return hops
 
 
-def hops_from_parsed(parsed: MailParser) -> list[Hop]:
+def hops_from_parsed(
+    parsed: MailParser, headers: Iterable[tuple[str, str]] | None = None
+) -> list[Hop]:
     """Build hops from a parsed message.
 
-    ``Hop.raw`` is taken from ``Message.raw_items()``, which keeps every header byte (a byte
+    ``Hop.raw`` is taken from ``headers`` (the ``Report.headers_raw`` pairs), or from
+    ``Message.raw_items()`` when ``headers`` is None; both keep every header byte (a byte
     0x80..0xFF as a lone surrogate). mail-parser's ``received_raw`` replaces such a byte with
     U+FFFD, so it is used only when the 2 lists differ in length.
     """
-    raws = [str(v) for name, v in parsed.message.raw_items() if name.strip().lower() == "received"]
+    if headers is None:
+        headers = parsed.message.raw_items()
+    raws = [str(v) for name, v in headers if name.strip().lower() == "received"]
     if len(raws) != len(parsed.received_raw):
         raws = list(parsed.received_raw)
     return build_hops(parsed.received, raws, parsed.received_header_defects)

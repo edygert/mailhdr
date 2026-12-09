@@ -4,7 +4,8 @@
 (mbox separator, Message-ID, and the Date and Subject header text as written; a Subject whose
 RFC 2047 encoded words all decode is also shown decoded), the addresses,
 the Received hops (1 block per hop, oldest first), the recorded authentication results (grouped
-by the header they came from), the DKIM signatures, and the artifacts (grouped by type). A list
+by the header they came from), the DKIM signatures, the artifacts (grouped by type), and the
+other headers (every header field whose content no earlier section shows). A list
 of items (authentication properties, the HELO/rDNS/IP of a hop) wraps between items. A single
 value that does not fit is truncated and ends in ``...(+N chars)``, N being the number of
 characters omitted (``truncate``); an artifact value is truncated at 48 columns. The JSON Lines
@@ -35,6 +36,7 @@ from datetime import datetime
 from itertools import groupby
 from typing import TextIO
 
+from mailhdr.addresses import ADDRESS_HEADERS
 from mailhdr.auth import decode_encoded_words
 from mailhdr.hops import RECEIVED_UNPARSED
 from mailhdr.model import Address, Artifact, AuthResult, DkimSig, Hop, Report
@@ -48,6 +50,15 @@ _ESCAPED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})
 _ARTIFACT_ORDER = ("ip", "email", "hostname", "url", "mailer")
 _ARTIFACT_VALUE_WIDTH = 48  # an artifact value longer than this is truncated in the text report
 _AR_HEADERS = frozenset({"authentication-results", "arc-authentication-results"})
+# Headers whose content the source, ADDRESSES, and RECEIVED sections show.
+_SHOWN_HEADERS = frozenset({"message-id", "date", "subject", "received"}) | ADDRESS_HEADERS
+# Headers that the AUTHENTICATION RESULTS and DKIM SIGNATURES sections show when they yield a
+# result; one that yields none is listed under OTHER HEADERS.
+_AUTH_HEADERS = frozenset(
+    {"authentication-results", "arc-authentication-results", "arc-seal", "received-spf",
+     "dkim-signature"}
+)
+_OTHER_NAME_WIDTH = 40  # a header name longer than this is truncated in OTHER HEADERS
 
 # Meaning of each hop parse-error code, printed after the code.
 _PARSE_ERROR_TEXT = {
@@ -412,6 +423,40 @@ def _artifact_lines(artifacts: Sequence[Artifact]) -> list[str]:
     return lines
 
 
+# --- Other headers --------------------------------------------------------------------------
+
+
+def other_headers(report: Report) -> list[tuple[str, str]]:
+    """The ``headers_raw`` pairs, in file order, whose content no other section of the text
+    report shows: every header except Message-ID, Date, Subject, Received, and the address
+    headers, and except an authentication header (Authentication-Results,
+    ARC-Authentication-Results, ARC-Seal, Received-SPF, DKIM-Signature) that yielded at least 1
+    entry in ``auth`` or ``dkim``. The artifacts extracted from a header do not count as showing
+    it."""
+    parsed = {r.header_index for r in report.auth} | {d.header_index for d in report.dkim}
+    out = []
+    for index, (name, value) in enumerate(report.headers_raw):
+        key = name.strip().lower()
+        if key in _SHOWN_HEADERS or (key in _AUTH_HEADERS and index in parsed):
+            continue
+        out.append((name, value))
+    return out
+
+
+def _other_lines(report: Report) -> list[str]:
+    others = other_headers(report)
+    if not others:
+        return [_title("OTHER HEADERS", "none")]
+    note = f"{len(others)}; header text as written, whitespace collapsed"
+    lines = [_title("OTHER HEADERS", note)]
+    name_w = min(max(len(_s(n)) for n, _ in others), _OTHER_NAME_WIDTH)
+    for name, value in others:
+        text = " ".join(value.split())
+        prefix = f"  {truncate(_s(name), name_w).ljust(name_w)}  "
+        lines += _line(prefix, _s(text) if text else "(empty)")
+    return lines
+
+
 # --- Report ---------------------------------------------------------------------------------
 
 
@@ -424,6 +469,7 @@ def format_report(report: Report) -> str:
         _auth_lines(report.auth),
         _dkim_lines(report.dkim),
         _artifact_lines(report.artifacts),
+        _other_lines(report),
     ]
     return "\n\n".join("\n".join(b) for b in blocks) + "\n"
 

@@ -9,15 +9,15 @@ def _fields(addresses):
 
 
 def test_spoofed_fixture_addresses():
-    [(source, _, parsed)] = list(iter_parsed(str(FIXTURES / "spoofed.eml")))
-    report = analyze(source, parsed)
+    [(source, raw, _parsed)] = list(iter_parsed(str(FIXTURES / "spoofed.eml")))
+    report = analyze(source, raw)
     assert _fields(report.addresses) == [
         ("Return-Path", None, "bounce@example.biz", "bounce", "example.biz"),
         ("From", "security@example.com", "alerts@example.biz", "alerts", "example.biz"),
         ("Reply-To", None, "collect@example.info", "collect", "example.info"),
         ("To", None, "victim@example.net", "victim", "example.net"),
     ]
-    assert report.addresses[1].raw == '"security@example.com" <alerts@example.biz>'
+    assert report.addresses[1].raw == ' "security@example.com" <alerts@example.biz>'
 
 
 def test_several_groups_keep_every_member():

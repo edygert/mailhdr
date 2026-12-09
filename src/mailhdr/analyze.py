@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from mailparser import MailParser
-
 from mailhdr._tokens import strip_comments, unfold
 from mailhdr.addresses import addresses_from_headers
 from mailhdr.auth import auth_from_headers, decode_header_text
 from mailhdr.hops import hops_from_parsed
 from mailhdr.artifacts import extract_artifacts
+from mailhdr.loader import header_fields, parse_message
 from mailhdr.model import Report, Subject
 
 
@@ -23,27 +22,37 @@ def message_ids(headers: list[tuple[str, str]]) -> list[str]:
 
 
 def subjects(headers: list[tuple[str, str]]) -> list[Subject]:
-    """1 ``Subject`` per ``Subject`` header, in file order: the raw value and its decoded text."""
-    return [
-        Subject(raw=value, decoded=decode_header_text(value))
-        for name, value in headers
-        if name.strip().lower() == "subject"
-    ]
+    """1 ``Subject`` per ``Subject`` header, in file order: the raw value and its decoded text.
+
+    The decoded text starts at the first character after the leading whitespace of the field
+    body, which is folding whitespace (RFC 5322 section 3.2.5) and not part of the text.
+    """
+    out = []
+    for name, value in headers:
+        if name.strip().lower() == "subject":
+            decoded = decode_header_text(value)
+            if decoded is not None:
+                decoded = decoded.lstrip(" \t")
+            out.append(Subject(raw=value, decoded=decoded))
+    return out
 
 
 def analyze(
     source: str,
-    parsed: MailParser,
+    raw: bytes,
     mbox_from_line: str | None = None,
     mbox_offset: int | None = None,
 ) -> Report:
-    """Build the ``Report`` for ``parsed``: hops, recorded auth results, addresses, artifacts.
+    """Parse the message bytes ``raw`` and build its ``Report``: hops, recorded auth results,
+    addresses, artifacts.
 
-    ``headers_raw`` holds the (name, raw value) pairs from ``Message.raw_items()`` in file order.
-    ``mbox_from_line`` and ``mbox_offset`` identify the mbox separator of the message.
+    ``headers_raw`` holds the (name, value) pairs from ``loader.header_fields`` in file order,
+    each value exactly as written after the colon. ``mbox_from_line`` and ``mbox_offset``
+    identify the mbox separator of the message.
     """
-    headers = [(name, str(value)) for name, value in parsed.message.raw_items()]
-    hops = hops_from_parsed(parsed)
+    parsed = parse_message(raw)
+    headers = header_fields(raw, parsed)
+    hops = hops_from_parsed(parsed, headers)
     auth, dkim = auth_from_headers(headers)
     return Report(
         source=source,

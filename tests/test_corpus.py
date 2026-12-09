@@ -69,10 +69,10 @@ def _message_files(root: Path) -> list[Path]:
 def run_corpus(root: Path) -> CorpusResult:
     result = CorpusResult()
     for path in _message_files(root):
-        for source_id, _raw, parsed in iter_parsed(str(path)):
+        for source_id, raw, _parsed in iter_parsed(str(path)):
             result.messages += 1
             try:
-                report = analyze(source_id, parsed)
+                report = analyze(source_id, raw)
             except Exception:  # noqa: BLE001 - every exception is counted and reported
                 result.exceptions.append(f"{source_id}: {traceback.format_exc(limit=3)}")
                 continue

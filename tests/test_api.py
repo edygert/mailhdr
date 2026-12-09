@@ -30,8 +30,8 @@ SINGLE_FIXTURES = [p for p in EML_FIXTURES if not is_mbox(p.read_bytes())]
 def _reference_reports(path, mbox_split=MboxSplit.STRICT):
     """The reports built by the internal pipeline the CLI used before the API existed."""
     return [
-        analyze(s.source_id, parsed, s.mbox_from_line, s.mbox_offset)
-        for s, parsed in iter_parsed_sources(str(path), mbox_split)
+        analyze(s.source_id, s.raw, s.mbox_from_line, s.mbox_offset)
+        for s, _parsed in iter_parsed_sources(str(path), mbox_split)
     ]
 
 

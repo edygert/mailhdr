@@ -8,9 +8,11 @@ from conftest import FIXTURES
 from mailhdr.loader import (
     LoaderError,
     MboxSplit,
+    header_fields,
     is_mbox,
     iter_messages,
     iter_parsed,
+    parse_message,
     split_mbox_strict,
 )
 
@@ -119,3 +121,25 @@ def test_missing_file():
 def test_invalid_mode():
     with pytest.raises(ValueError):
         list(iter_messages(str(FIXTURES / "gmail.eml"), "bogus"))
+
+
+def test_header_fields_keep_value_as_written():
+    raw = (
+        b"X-Two:  <a@example.org>\r\n"
+        b"X-Fold: \r\n \t0-0-0\r\n"
+        b"X-Empty:\r\n"
+        b"Subject: a\r\n b\r\n"
+        b"\r\nbody\r\n"
+    )
+    assert header_fields(raw, parse_message(raw)) == [
+        ("X-Two", "  <a@example.org>"),
+        ("X-Fold", " \r\n \t0-0-0"),
+        ("X-Empty", ""),
+        ("Subject", " a\r\n b"),
+    ]
+
+
+def test_header_fields_fall_back_to_raw_items_when_fields_differ():
+    raw = b"Subject: a\n\nbody\n"
+    other = parse_message(b"Subject: b\n\nbody\n")
+    assert header_fields(raw, other) == [("Subject", "b")]

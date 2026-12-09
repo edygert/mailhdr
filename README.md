@@ -155,7 +155,16 @@ order:
 6. `ARTIFACTS`: grouped by type (ip, email, hostname, url, mailer), with the IP class for `ip`,
    the header of the first occurrence, and `FREE TEXT` on an IP found only in free text. A URL
    is shown as written; its parsed query parameters are in the JSON Lines output only
-   (`artifacts[].query_params`).
+   (`artifacts[].query_params`);
+7. `OTHER HEADERS`: 1 line per header field, in file order, `name  value`, for every header
+   whose content no earlier section shows: every header except `Message-ID`, `Date`,
+   `Subject`, `Received`, and the address headers, and except an `Authentication-Results`,
+   `ARC-Authentication-Results`, `ARC-Seal`, `Received-SPF`, or `DKIM-Signature` header that
+   yielded at least 1 result or signature. A header whose values are listed under `ARTIFACTS`
+   (for example `User-Agent`) is still listed here. The value is the header text as written
+   with each run of whitespace (folds included) replaced by 1 space; an empty value is shown as
+   `(empty)`. Together with the earlier sections, the text report shows the content of every
+   header field in `headers_raw`.
 
 An absent or unknown value is shown as `-`. Flags are in capitals: `LENIENT`, `AMBIGUOUS`,
 `FREE TEXT`, `CONTRADICTORY`. A timestamp with no offset is shown with the suffix ` (no zone)`.
@@ -241,14 +250,14 @@ wall-clock time written in the header, with no offset. IP addresses are strings.
 |---|---|
 | `source` | The input path, or `-` for stdin. For an mbox, `PATH#N`, where N is the message number counted from 1. |
 | `message_ids` | The value of every `Message-ID` header, in file order, with comments removed. More than 1 entry means the message identifier is ambiguous; an empty list means the message has none. |
-| `subjects` | 1 object per `Subject` header, in file order: `raw decoded`. `raw` is the value as written. `decoded` is the value unfolded, with every RFC 2047 encoded word decoded with its stated charset; it is `null` when an encoded word does not decode (unknown charset, or bytes not valid in that charset). More than 1 entry means the subject is ambiguous; an empty list means the message has none. |
+| `subjects` | 1 object per `Subject` header, in file order: `raw decoded`. `raw` is the value as written. `decoded` is the value unfolded, without its leading whitespace, with every RFC 2047 encoded word decoded with its stated charset; it is `null` when an encoded word does not decode (unknown charset, or bytes not valid in that charset). More than 1 entry means the subject is ambiguous; an empty list means the message has none. |
 | `mbox_from_line`, `mbox_offset` | For a message from an mbox: the separator line as written (without its line ending) and its byte offset in the input, so that the split can be checked against the input file. `null` for a single message. |
 | `hops` | 1 object per Received header, oldest first: `index raw from_helo from_rdns from_ip from_comments by_host with_proto tls tls_evidence id for_addr timestamp timestamp_raw delay_s parse_errors` |
 | `auth` | 1 object per recorded result: `source_header method result raw recorded_by method_version reason properties duplicate_properties arc_instance lenient header_index verified` |
 | `dkim` | 1 object per DKIM-Signature header: `raw tags duplicate_tags lenient version algorithm canonicalization domain selector signed_at expires_at signed_headers body_hash from_signed header_index verified` |
 | `addresses` | 1 object per mailbox in From, Sender, Reply-To, To, Cc, Bcc, the `Resent-*` address headers, and Return-Path: `header raw display_name address local_part domain lenient` |
 | `artifacts` | 1 object per `(type, value)` pair: `type value source_header ip_class free_text query_params` |
-| `headers_raw` | Every header as a 2-element array `[name, raw value]`, in file order |
+| `headers_raw` | Every header as a 2-element array `[name, raw value]`, in file order. The raw value is the field body exactly as written after the colon (RFC 5322 section 2.2): leading whitespace and folds (CRLF or LF followed by a space or tab) are kept; only the line terminator that ends the field is removed. `hops[].raw`, `addresses[].raw`, and `subjects[].raw` are the same string as the `headers_raw` value they come from. |
 
 `hops[].parse_errors` codes:
 

@@ -38,7 +38,7 @@ class IpClass(StrEnum):
 class Hop:
     """One Received header, in origin-first order (``index`` 1 is the oldest hop).
 
-    ``raw`` is the header value exactly as in the message (from ``Message.raw_items()``).
+    ``raw`` is the header value exactly as in the message (the ``Report.headers_raw`` value).
     ``from_rdns`` is the value as written, including ``unknown`` (Postfix and qmail write it when
     the reverse lookup found no name). ``from_comments`` holds the comments of the ``from``
     clause as written (for example ``may be forged``). ``tls`` is True when the header states
@@ -158,7 +158,8 @@ class Subject:
     """1 ``Subject`` header, in file order.
 
     ``raw`` is the header value as written (the same string as in ``Report.headers_raw``).
-    ``decoded`` is that value unfolded (RFC 5322 section 2.2.3), with every RFC 2047 encoded
+    ``decoded`` is that value unfolded (RFC 5322 section 2.2.3), without its leading whitespace
+    (folding whitespace, RFC 5322 section 3.2.5), with every RFC 2047 encoded
     word decoded with its stated charset; a value with no encoded word is only unfolded.
     ``decoded`` is None when an encoded word does not decode (its charset is unknown, or its
     bytes are not valid in that charset), because no complete decoded text exists; ``raw``
@@ -221,7 +222,9 @@ class Report:
     ``Subject`` per ``Subject`` header, in file order; more than 1 entry means the subject is
     ambiguous. ``mbox_from_line`` is the mbox separator line as written (without its line
     ending) and ``mbox_offset`` the byte offset of that line in the input; both are None for a
-    single-message input.
+    single-message input. ``headers_raw`` holds the (name, value) pair of every header field, in
+    file order, with the value exactly as written after the colon (leading whitespace and folds
+    kept; the line terminator that ends the field removed).
     """
 
     source: str

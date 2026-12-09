@@ -7,9 +7,8 @@ command-line tool and as a Python library. For each message it outputs:
 - the SPF, DKIM, DMARC, and ARC results recorded in the headers,
 - the parsed DKIM-Signature tags,
 - the parsed address headers,
-- the IP addresses, email addresses, hostnames, URLs, and mailer strings found in the headers
-  (artifacts; an artifact is a value the headers contain, with no judgment about the message),
-  with the query parameters of each URL in the JSON Lines output.
+- the artifacts found in the headers: IP addresses, email addresses, hostnames, URLs, and mailer
+  strings. `mailhdr` makes no judgment about them.
 
 The command writes a terminal text report or JSON Lines; the library returns `Report`
 dataclasses (see [Library use](#library-use)). Version: 0.5.0.
@@ -30,17 +29,19 @@ dataclasses (see [Library use](#library-use)). Version: 0.5.0.
   JSON Lines output, or the `Report` objects that the library returns, to determine anomalies.
 - **RFC interpretation only.** A field value is given the meaning that the RFCs define for it
   (RFC 5321, RFC 5322, RFC 6532, RFC 8601, RFC 8617, RFC 7208, RFC 6376). Where a value has no
-  clear meaning, `mailhdr` records no interpreted value: for example a date whose zone is not
-  a `+hhmm` offset or a known zone name keeps its wall-clock time with no offset, and
-  an `Authentication-Results` value with no authserv-id in the RFC 8601 position gets
-  `recorded_by = null`. A value that is not valid RFC syntax is still recorded when its parts
-  are unambiguous, and is then flagged: `lenient = true` on addresses and authentication
-  results, and a `parse_errors` code on hops. The raw value is always kept (`raw`,
-  `timestamp_raw`, `headers_raw`).
-- **Inputs:** a single message (`.eml` or raw header text), an mbox file, or stdin (`-`); the
+  clear meaning, `mailhdr` records no interpreted value. Examples: a date whose zone is neither
+  a `+hhmm` offset nor a known zone name keeps its wall-clock time with no offset; an
+  `Authentication-Results` value with no authserv-id in the RFC 8601 position gets
+  `recorded_by = null`.
+- **Invalid syntax.** A value that is not valid RFC syntax is still recorded when its parts are
+  unambiguous, and it is flagged: `lenient = true` on addresses and authentication results, a
+  `parse_errors` code on hops. The raw value is always kept (`raw`, `timestamp_raw`,
+  `headers_raw`).
+- **Inputs:** a single message (`.eml` or raw header text), an mbox file, or stdin (`-`). The
   library also accepts the same content as in-memory `bytes`. An input whose first line is a
-  `From ` separator is read as an mbox; any other input is read as 1 message. Messages carved from packet captures, or stored as Outlook `.msg` files, must be
-  converted to `.eml` by another tool first.
+  `From ` separator is read as an mbox; any other input is read as 1 message. Messages carved
+  from packet captures, or stored as Outlook `.msg` files, must be converted to `.eml` by
+  another tool first.
 
 ## Install
 
@@ -53,7 +54,7 @@ uv tool install git+https://github.com/edygert/mailhdr
 mailhdr --help
 ```
 
-To install a specific release tag or commit, append `@<ref>` to the URL, e.g.
+To install a specific release tag or commit, append `@<ref>` to the URL, for example
 `git+https://github.com/edygert/mailhdr@v0.5.0`.
 
 To update an installation made from the GitHub URL without a ref to the latest commit on
@@ -78,8 +79,8 @@ uv tool install .      # installs the mailhdr command from this checkout
 
 To run from the checkout without installing it, use `uv run mailhdr ...`.
 
-pip also installs it, into the active Python 3.12 or later environment (mailhdr is not
-published on PyPI, so the source is the GitHub URL or a local checkout):
+pip installs it into the active Python 3.12 or later environment. mailhdr is not on PyPI;
+install from the GitHub URL or a local checkout:
 
 ```sh
 pip install git+https://github.com/edygert/mailhdr        # or ...mailhdr@<ref>
@@ -156,15 +157,14 @@ order:
    the header of the first occurrence, and `FREE TEXT` on an IP found only in free text. A URL
    is shown as written; its parsed query parameters are in the JSON Lines output only
    (`artifacts[].query_params`);
-7. `OTHER HEADERS`: 1 line per header field, in file order, `name  value`, for every header
-   whose content no earlier section shows: every header except `Message-ID`, `Date`,
-   `Subject`, `Received`, and the address headers, and except an `Authentication-Results`,
-   `ARC-Authentication-Results`, `ARC-Seal`, `Received-SPF`, or `DKIM-Signature` header that
-   yielded at least 1 result or signature. A header whose values are listed under `ARTIFACTS`
-   (for example `User-Agent`) is still listed here. The value is the header text as written
-   with each run of whitespace (folds included) replaced by 1 space; an empty value is shown as
-   `(empty)`. Together with the earlier sections, the text report shows the content of every
-   header field in `headers_raw`.
+7. `OTHER HEADERS`: every header not shown in sections 1 to 6, 1 line each, in file order, as
+   `name  value`. Left out: `Message-ID`, `Date`, `Subject`, `Received`, the address headers,
+   and each `Authentication-Results`, `ARC-Authentication-Results`, `ARC-Seal`,
+   `Received-SPF`, or `DKIM-Signature` header that produced at least 1 result or signature. A
+   header whose values also appear under `ARTIFACTS` (for example `User-Agent`) is still
+   listed. The value is the header text as written, with each run of whitespace (folds
+   included) replaced by 1 space. An empty value is shown as `(empty)`. With sections 1 to 7
+   together, the text report shows the content of every header field in `headers_raw`.
 
 An absent or unknown value is shown as `-`. Flags are in capitals: `LENIENT`, `AMBIGUOUS`,
 `FREE TEXT`, `CONTRADICTORY`. A timestamp with no offset is shown with the suffix ` (no zone)`.
@@ -252,11 +252,11 @@ wall-clock time written in the header, with no offset. IP addresses are strings.
 | `message_ids` | The value of every `Message-ID` header, in file order, with comments removed. More than 1 entry means the message identifier is ambiguous; an empty list means the message has none. |
 | `subjects` | 1 object per `Subject` header, in file order: `raw decoded`. `raw` is the value as written. `decoded` is the value unfolded, without its leading whitespace, with every RFC 2047 encoded word decoded with its stated charset; it is `null` when an encoded word does not decode (unknown charset, or bytes not valid in that charset). More than 1 entry means the subject is ambiguous; an empty list means the message has none. |
 | `mbox_from_line`, `mbox_offset` | For a message from an mbox: the separator line as written (without its line ending) and its byte offset in the input, so that the split can be checked against the input file. `null` for a single message. |
-| `hops` | 1 object per Received header, oldest first: `index raw from_helo from_rdns from_ip from_comments by_host with_proto tls tls_evidence id for_addr timestamp timestamp_raw delay_s parse_errors` |
-| `auth` | 1 object per recorded result: `source_header method result raw recorded_by method_version reason properties duplicate_properties arc_instance lenient header_index verified` |
-| `dkim` | 1 object per DKIM-Signature header: `raw tags duplicate_tags lenient version algorithm canonicalization domain selector signed_at expires_at signed_headers body_hash from_signed header_index verified` |
-| `addresses` | 1 object per mailbox in From, Sender, Reply-To, To, Cc, Bcc, the `Resent-*` address headers, and Return-Path: `header raw display_name address local_part domain lenient` |
-| `artifacts` | 1 object per `(type, value)` pair: `type value source_header ip_class free_text query_params` |
+| `hops` | 1 object per Received header, oldest first: `index`, `raw`, `from_helo`, `from_rdns`, `from_ip`, `from_comments`, `by_host`, `with_proto`, `tls`, `tls_evidence`, `id`, `for_addr`, `timestamp`, `timestamp_raw`, `delay_s`, `parse_errors` |
+| `auth` | 1 object per recorded result: `source_header`, `method`, `result`, `raw`, `recorded_by`, `method_version`, `reason`, `properties`, `duplicate_properties`, `arc_instance`, `lenient`, `header_index`, `verified` |
+| `dkim` | 1 object per DKIM-Signature header: `raw`, `tags`, `duplicate_tags`, `lenient`, `version`, `algorithm`, `canonicalization`, `domain`, `selector`, `signed_at`, `expires_at`, `signed_headers`, `body_hash`, `from_signed`, `header_index`, `verified` |
+| `addresses` | 1 object per mailbox in From, Sender, Reply-To, To, Cc, Bcc, the `Resent-*` address headers, and Return-Path: `header`, `raw`, `display_name`, `address`, `local_part`, `domain`, `lenient` |
+| `artifacts` | 1 object per `(type, value)` pair: `type`, `value`, `source_header`, `ip_class`, `free_text`, `query_params` |
 | `headers_raw` | Every header as a 2-element array `[name, raw value]`, in file order. The raw value is the field body exactly as written after the colon (RFC 5322 section 2.2): leading whitespace and folds (CRLF or LF followed by a space or tab) are kept; only the line terminator that ends the field is removed. `hops[].raw`, `addresses[].raw`, and `subjects[].raw` are the same string as the `headers_raw` value they come from. |
 
 `hops[].parse_errors` codes:
@@ -278,14 +278,20 @@ Other field values:
 - `hops[].from_rdns`: the rDNS name as written, including `unknown`, which Postfix and qmail
   write when the reverse lookup found no name. `from_comments`: the comments of the `from`
   clause as written (for example sendmail's `may be forged`).
-- `hops[].tls`: `true` when the header states TLS; `false` when it states that no TLS was used
-  (`TLS-CIPHER: <none>`); `null` when it states neither, because the absence of a statement
-  does not show whether TLS was used, and when it states both, which is a contradiction. TLS is
-  stated by an RFC 3848 TLS protocol type (`ESMTPS`, `ESMTPSA`, and the LMTP and UTF8 forms),
-  `HTTPS`, or a `/TLS` component as the `with` value, or by a comment that names the negotiated
-  protocol or cipher (`version=TLS1_3`, `using TLSv1.3`, `cipher=`, Exim's
-  `TLSv1:DES-CBC3-SHA:168`, `TLS-CIPHER: NAME`). `tls_evidence` holds the stating text, or both
-  statements separated by `; ` for a contradiction.
+- `hops[].tls`:
+  - `true`: the header states that TLS was used.
+  - `false`: the header states that no TLS was used (`TLS-CIPHER: <none>`).
+  - `null`: the header states neither, or states both. A missing statement does not show that
+    TLS was absent.
+
+  A TLS statement is 1 of the following:
+  - a `with` value that is an RFC 3848 TLS protocol type (`ESMTPS`, `ESMTPSA`, and the LMTP and
+    UTF8 forms), `HTTPS`, or a value with a `/TLS` component;
+  - a comment that names the negotiated protocol or cipher (`version=TLS1_3`, `using TLSv1.3`,
+    `cipher=`, Exim's `TLSv1:DES-CBC3-SHA:168`, `TLS-CIPHER: NAME`).
+
+  `tls_evidence` holds the stating text. When the header states both, it holds both statements,
+  separated by `; `.
 - `hops[].delay_s`: seconds since the previous hop; `null` for the first hop and when either
   timestamp is missing, has no offset, or is contradicted by its weekday. A negative value means
   the hop's timestamp is earlier than the previous hop's.
@@ -307,31 +313,38 @@ Other field values:
   `d=` has 2 values, or `auth[].result` when an ARC-Seal has 2 `cv=` values). `dkim[].lenient`
   is `true` when any tag name occurs more than once. `dkim[].from_signed` is `null` when `h=` is
   absent or ambiguous.
-- `addresses[].address`: an addr-spec; `""` for the null Return-Path `<>`; `null` when no
-  mailbox could be parsed, including a value that holds only a display name or a local part
-  (`John Doe`, `MAILER-DAEMON`) and a value with an unclosed quoted string or comment. `raw`
-  keeps the value. `lenient` is `true` when the address is not an RFC 5322 addr-spec, or Python's
-  strict `email.utils.getaddresses` rejected the value, and the fallback parser in
-  `src/mailhdr/addresses.py` read it; the fallback records no display name when part of the
-  value yields no mailbox, because that part may belong to the display name.
+- `addresses[].address`: an addr-spec. `""` for the null Return-Path `<>`. `null` when no
+  mailbox could be parsed, for example a value that holds only a display name or a local part
+  (`John Doe`, `MAILER-DAEMON`), or a value with an unclosed quoted string or comment.
+- `addresses[].raw`: the header value as written.
+- `addresses[].lenient`: `true` when the fallback parser in `src/mailhdr/addresses.py` read the
+  value. The fallback parser is used when the address is not an RFC 5322 addr-spec, or when
+  Python's strict `email.utils.getaddresses` rejected the value. When part of the value yields
+  no mailbox, the fallback parser records no display name, because that part may belong to the
+  display name.
 - `artifacts[].type`: `ip`, `email`, `hostname`, `url`, or `mailer`. `artifacts[].ip_class`
   (for `ip` only): `global`, `private`, `loopback`, `link-local`, `documentation` (RFC 5737,
-  RFC 3849, RFC 9637), or `reserved`. `artifacts[].free_text` (for `ip`): `true` when every
-  occurrence of the
-  address is a pattern match in free header text, where a dotted quad can also be a version
-  number or an identifier; `false` when at least 1 occurrence is in a position that states an
-  IP address (a hop's `from_ip`, an address literal `[...]`, a client-address header such as
-  `X-Originating-IP`, or a `client-ip=`, `smtp.remote-ip=`, or `smtp.client-ip=` value).
+  RFC 3849, RFC 9637), or `reserved`.
+- `artifacts[].free_text` (for `ip` only):
+  - `true`: every occurrence of the address is a pattern match in free header text, where a
+    dotted quad can also be a version number or an identifier.
+  - `false`: at least 1 occurrence is in a position that states an IP address: a hop's
+    `from_ip`, an address literal `[...]`, a client-address header such as
+    `X-Originating-IP`, or a `client-ip=`, `smtp.remote-ip=`, or `smtp.client-ip=` value.
 - `artifacts[].query_params` (for `url` only; `null` for other types): 1 object per
-  `&`-separated field of the query component (the text after the first `?` and before the
-  first `#`; a `?` inside the fragment does not start a query), in URL order, including repeated names: `name value name_decoded
-  value_decoded`. `name` and `value` are as written; `value` is `null` when the field has no
-  `=` (`?flag`), and `""` for `?flag=`. The `_decoded` fields have each `%XX` sequence decoded
-  as UTF-8 (RFC 3986 section 2.1; a byte sequence that is not UTF-8 is held as the surrogates
-  described below). `+` is not decoded to a space, because RFC 3986 gives it no meaning and the
-  URL does not state whether it uses HTML form encoding. Empty fields (`a=1&&b=2`) are not
-  listed, and `;` is not a separator. An empty list means the URL has no query component or
-  an empty one. The text report does not show query parameters.
+  `&`-separated field of the URL's query, in URL order, with fields `name`, `value`,
+  `name_decoded`, `value_decoded`. The text report does not show query parameters.
+  - The query is the text after the first `?` and before the first `#`. A `?` inside the
+    fragment does not start a query.
+  - A repeated name gives 1 object per occurrence.
+  - `name` and `value` are as written. `value` is `null` when the field has no `=` (`?flag`),
+    and `""` for `?flag=`.
+  - The `_decoded` fields have each `%XX` sequence decoded as UTF-8 (RFC 3986 section 2.1). A
+    byte sequence that is not UTF-8 is held as the surrogates described below.
+  - `+` is not decoded to a space: RFC 3986 gives it no meaning, and the URL does not state
+    whether it uses HTML form encoding.
+  - Empty fields (`a=1&&b=2`) are not listed. `;` is not a separator.
+  - An empty list means the URL has no query, or an empty one.
 - `artifacts[]` deduplication: an email address compares its domain case-insensitively and its local
   part exactly (RFC 5321 section 2.4); a hostname compares case-insensitively. Each value is
   reported as written at its first occurrence.
@@ -342,7 +355,8 @@ each as the escape `\udc80`..`\udcff`. A consumer recovers the original bytes wi
 `value.encode("utf-8", "surrogateescape")`. Decoded fields, such as RFC 2047 display names, hold
 ordinary characters, written as `\uNNNN` escapes. An RFC 2047 encoded word whose charset is
 unknown, or whose bytes are not valid in its charset, is kept as written; no character is
-substituted.
+substituted. DuckDB rejects the `\udc80`..`\udcff` escapes; step 3 of `docs/duckdb.md` converts
+them.
 
 `docs/duckdb.md` lists the steps to import JSON Lines output into a DuckDB database and query it
 with SQL.
@@ -409,10 +423,9 @@ into `$MAILHDR_CORPUS_DIR` (default `~/mail-corpora`), verifies every file again
 `tar` with bzip2 support, `sha256sum`, and `seq`, and downloads 565 files (66,493,717 bytes)
 from `spamassassin.apache.org`, `monkey.org`, and `raw.githubusercontent.com`. A file that
 already exists with a non-zero size is not downloaded again, so an interrupted run can be
-restarted. The script exits with a non-zero status when a download fails or a checksum differs;
-a checksum difference means the upstream file changed (`nazario/phishing-2025` is a
-current-year file that its publisher can extend), and the corpus test counts then no longer
-apply.
+restarted. The script exits with a non-zero status when a download fails or a checksum differs.
+A checksum difference means the upstream file changed; for example, `nazario/phishing-2025` is
+a current-year file that its publisher can extend. The corpus test counts then no longer apply.
 
 ## License
 
@@ -477,12 +490,21 @@ record what the upstream parser returns, not a reference for correct parsing: st
 snapshots of stalwart's own output, and some of them are not the value the header states (for
 example month 13). Where `mailhdr` and an expected value differ, `mailhdr` follows the RFCs.
 
-For each set, 1 test asserts that every input is processed without an exception, and 1 test
-counts the inputs on which `mailhdr` gives the same value as the expected value and asserts that
-the count equals the count recorded on 2026-11-27, so a change in parsing behavior on these
-inputs fails the test until the recorded count is updated. The compared fields are the Received
-`by` host, from IP, and date; the date; the list of mailbox addresses; and the
-Authentication-Results method and result pairs. `docs/evaluation.md` lists the counts and
-classifies every disagreement as an upstream error, a different rule, or a `mailhdr` gap.
+For each vector set, the tests assert 2 things:
+
+1. Every input is processed without an exception.
+2. For each compared field, the number of inputs where `mailhdr` gives the expected value equals
+   the count recorded on 2026-11-27.
+
+A change in parsing behavior on these inputs therefore fails assertion 2 until the recorded count
+is updated. The compared fields, by vector set:
+
+- stalwart Received values: the `by` host, the from IP, and the date
+- stalwart dates: the date
+- stalwart address values: the list of mailbox addresses
+- GMime Authentication-Results values: the method and result pairs
+
+`docs/evaluation.md` lists the counts and classifies every disagreement as an upstream error, a
+different rule, or a `mailhdr` gap.
 
 `docs/evaluation.md` records the base-library evaluation and the parse results for each corpus.

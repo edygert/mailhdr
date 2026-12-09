@@ -344,6 +344,9 @@ ordinary characters, written as `\uNNNN` escapes. An RFC 2047 encoded word whose
 unknown, or whose bytes are not valid in its charset, is kept as written; no character is
 substituted.
 
+`docs/duckdb.md` lists the steps to import JSON Lines output into a DuckDB database and query it
+with SQL.
+
 ## Library use
 
 Add `mailhdr` to a project (Python 3.12 or later) with

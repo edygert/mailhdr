@@ -608,3 +608,18 @@ Read first: `src/mailhdr/loader.py` (`header_fields`), `src/mailhdr/output/text.
 - **Exit criteria:** `uv run pytest` passes; the text report differs from 0.4.0 only by the
   added `OTHER HEADERS` section; the JSON Lines output differs only by the leading whitespace of
   the `raw` values.
+
+## Phase 16: DuckDB import document; README clarity; version 0.5.1
+Read first: `docs/duckdb.md`, `scripts/rewrite-surrogates.py`.
+- [x] `docs/duckdb.md`: the steps to import JSON Lines output into DuckDB with
+      `read_json_auto(..., format = 'newline_delimited', sample_size = -1)`, the column types
+      DuckDB assigns, timestamp typing, and `unnest` queries. Tested with DuckDB 2.0.1.
+- [x] `scripts/rewrite-surrogates.py`: DuckDB rejects the lone surrogate escapes
+      `\udc80`..`\udcff` as malformed JSON. The script writes each one as its 6-character
+      escape text and adds the field `jsonl_surrogates_rewritten` to each record.
+- [x] `README.md`: dense passages rewritten as shorter sentences and lists; no described
+      behavior changed.
+- [x] Version 0.5.1: `__version__` and the 3 version references in `README.md`; tag `v0.5.1`
+      and GitHub release "mailhdr 0.5.1".
+- **Status: complete (2026-12-08).** `uv run pytest`: 283 passed, 4 skipped. No source file
+  other than `src/mailhdr/__init__.py` (the version string) changed.

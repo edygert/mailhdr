@@ -47,11 +47,14 @@ def test_mailparser_warnings_suppressed():
     assert "not handled" not in proc.stderr
 
 
-def test_text_gmail(capsys):
-    assert main([str(FIXTURES / "gmail.eml")]) == EXIT_OK
+def test_text_gmail(capsys, monkeypatch):
+    # A relative path keeps the source line under the 100-column limit, at which the text
+    # report truncates it, wherever the checkout is.
+    monkeypatch.chdir(FIXTURES)
+    assert main(["gmail.eml"]) == EXIT_OK
     out = capsys.readouterr().out
     lines = out.splitlines()
-    assert lines[:2] == ["=" * 100, str(FIXTURES / "gmail.eml")]
+    assert lines[:2] == ["=" * 100, "gmail.eml"]
     assert "  Message-ID  <CAF1a2b3c4d5e6f@mail.example.org>" in lines
     assert "RECEIVED  3 hops, oldest first, times in UTC" in lines
     assert any("helo mail.example.org" in line and "ip 198.51.100.25" in line for line in lines)
@@ -64,11 +67,12 @@ def test_text_gmail(capsys):
     assert lines.index("ADDRESSES") < lines.index("RECEIVED  3 hops, oldest first, times in UTC")
 
 
-def test_text_sample_mbox(capsys):
-    assert main([str(FIXTURES / "sample.mbox")]) == EXIT_OK
+def test_text_sample_mbox(capsys, monkeypatch):
+    monkeypatch.chdir(FIXTURES)  # a relative path, as in test_text_gmail
+    assert main(["sample.mbox"]) == EXIT_OK
     lines = capsys.readouterr().out.splitlines()
     sections = [lines[i + 1] for i, line in enumerate(lines) if line == "=" * 100]
-    assert sections == [f"{FIXTURES / 'sample.mbox'}#{n}" for n in range(1, 9)]
+    assert sections == [f"sample.mbox#{n}" for n in range(1, 9)]
     first_line = (FIXTURES / "sample.mbox").read_bytes().split(b"\n", 1)[0].decode("ascii")
     assert lines[2] == f"  mbox        {first_line}   (separator at byte 0)"
 

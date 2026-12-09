@@ -135,6 +135,18 @@ def test_stdin(monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["source"] == "-"
 
 
+def test_empty_input_not_reported(tmp_path, capsys):
+    empty = tmp_path / "empty.eml"
+    empty.write_bytes(b"")
+    rc = main(["-f", "jsonl", str(empty), str(FIXTURES / "gmail.eml")])
+    assert rc == EXIT_ERROR
+    captured = capsys.readouterr()
+    assert f"mailhdr: {empty}: empty input (0 bytes)" in captured.err
+    assert [json.loads(line)["source"] for line in captured.out.splitlines()] == [
+        str(FIXTURES / "gmail.eml")
+    ]
+
+
 def test_mbox_separator_and_offset_recorded(capsys):
     path = FIXTURES / "sample.mbox"
     data = path.read_bytes()

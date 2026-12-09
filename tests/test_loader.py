@@ -118,6 +118,19 @@ def test_missing_file():
         list(iter_messages(str(FIXTURES / "does_not_exist.eml")))
 
 
+def test_empty_file(tmp_path):
+    path = tmp_path / "empty.eml"
+    path.write_bytes(b"")
+    with pytest.raises(LoaderError, match=r"empty input \(0 bytes\)"):
+        list(iter_messages(str(path)))
+
+
+def test_empty_stdin(monkeypatch):
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"")))
+    with pytest.raises(LoaderError, match=r"^-: empty input \(0 bytes\)$"):
+        list(iter_messages("-"))
+
+
 def test_invalid_mode():
     with pytest.raises(ValueError):
         list(iter_messages(str(FIXTURES / "gmail.eml"), "bogus"))

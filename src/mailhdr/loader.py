@@ -200,11 +200,15 @@ def iter_message_sources(
     """Yield a ``MessageSource`` for every message in ``path``.
 
     ``path`` may be ``-`` for stdin. The source ID is ``os.fspath(path)``, suffixed with ``#N``
-    for each message of an mbox (see ``iter_message_sources_from_bytes``).
+    for each message of an mbox (see ``iter_message_sources_from_bytes``). Raises
+    ``LoaderError`` when ``path`` cannot be read or holds 0 bytes: a 0-byte input contains no
+    message, so no report is made for it.
     """
     path = os.fspath(path)
     mode = MboxSplit(mbox_split)
     data = _read(path)
+    if not data:
+        raise LoaderError(f"{path}: empty input (0 bytes)")
     yield from iter_message_sources_from_bytes(
         data, path, mode, None if path == STDIN else path
     )

@@ -1,6 +1,8 @@
 import json
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 from conftest import FIXTURES
 from mailhdr.cli import EXIT_ERROR, EXIT_OK, main
@@ -157,3 +159,197 @@ def test_mbox_separator_and_offset_recorded(capsys):
         line = data[offset:].split(b"\n", 1)[0].decode("ascii", "surrogateescape")
         assert line == obj["mbox_from_line"] and line.startswith("From ")
     assert objs[0]["mbox_offset"] == 0
+
+
+def _stdin(monkeypatch, data: bytes) -> None:
+    import io
+
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+
+
+def _sources(out: str) -> list[str]:
+    return [json.loads(line)["source"] for line in out.splitlines()]
+
+
+class _Tty:
+    def isatty(self) -> bool:
+        return True
+
+
+def test_no_file_reads_piped_stdin(monkeypatch, capsys):
+    _stdin(monkeypatch, (FIXTURES / "gmail.eml").read_bytes())
+    assert main(["-f", "jsonl"]) == EXIT_OK
+    assert _sources(capsys.readouterr().out) == ["-"]
+
+
+def test_no_file_with_terminal_stdin_is_usage_error(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", _Tty())
+    try:
+        main(["-f", "jsonl"])
+    except SystemExit as exc:
+        assert exc.code == 2
+    else:
+        raise AssertionError("no input was accepted")
+    assert "no input" in capsys.readouterr().err
+
+
+def test_empty_stdin_not_reported(monkeypatch, capsys):
+    _stdin(monkeypatch, b"")
+    assert main(["-f", "jsonl"]) == EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "mailhdr: -: empty input (0 bytes)" in captured.err
+
+
+def _write_list(tmp_path, names: list[str], sep: bytes, final: bool = True) -> str:
+    path = tmp_path / "list"
+    data = sep.join(os.fsencode(name) for name in names) + (sep if final else b"")
+    path.write_bytes(data)
+    return str(path)
+
+
+EML = [str(p) for p in sorted(FIXTURES.glob("*.eml"))]
+
+
+def test_files_from_lf(tmp_path, capsys):
+    lst = _write_list(tmp_path, EML, b"\n")
+    assert main(["-f", "jsonl", "--files-from", lst]) == EXIT_OK
+    assert _sources(capsys.readouterr().out) == EML
+
+
+def test_files_from_nul(tmp_path, capsys):
+    lst = _write_list(tmp_path, EML, b"\0", final=False)
+    assert main(["-f", "jsonl", "--files-from", lst, "-0"]) == EXIT_OK
+    assert _sources(capsys.readouterr().out) == EML
+
+
+def test_files_from_stdin_after_file_args(monkeypatch, capsys):
+    _stdin(monkeypatch, ("\n".join(EML[1:3]) + "\n").encode())
+    assert main(["-f", "jsonl", "--files-from", "-", EML[0]]) == EXIT_OK
+    assert _sources(capsys.readouterr().out) == EML[:3]
+
+
+def test_files_from_empty_entries_ignored(tmp_path, capsys):
+    lst = tmp_path / "list"
+    lst.write_bytes(f"\n{EML[0]}\n\n{EML[1]}\n\n".encode())
+    assert main(["-f", "jsonl", "--files-from", str(lst)]) == EXIT_OK
+    assert _sources(capsys.readouterr().out) == EML[:2]
+
+
+def test_files_from_empty_list(tmp_path, capsys):
+    lst = tmp_path / "list"
+    lst.write_bytes(b"")
+    assert main(["-f", "jsonl", "--files-from", str(lst)]) == EXIT_OK
+    assert capsys.readouterr().out == ""
+
+
+def test_files_from_keeps_cr_and_non_utf8_names(tmp_path, capsys):
+    data = (FIXTURES / "gmail.eml").read_bytes()
+    cr_name = tmp_path / "cr.eml\r"
+    cr_name.write_bytes(data)
+    raw_name = os.fsdecode(os.fsencode(str(tmp_path)) + b"/caf\xe9.eml")
+    Path(raw_name).write_bytes(data)
+    lst = tmp_path / "list"
+    lst.write_bytes(os.fsencode(str(cr_name)) + b"\n" + os.fsencode(raw_name) + b"\n")
+    assert main(["-f", "jsonl", "--files-from", str(lst)]) == EXIT_OK
+    assert _sources(capsys.readouterr().out) == [str(cr_name), raw_name]
+
+
+def test_files_from_dash_entry_is_a_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "-").write_bytes((FIXTURES / "gmail.eml").read_bytes())
+    (tmp_path / "list").write_bytes(b"-\n")
+    assert main(["-f", "jsonl", "--files-from", "list"]) == EXIT_OK
+    assert _sources(capsys.readouterr().out) == [os.path.join(".", "-")]
+
+
+def test_files_from_unreadable(tmp_path, capsys):
+    missing = tmp_path / "missing"
+    assert main(["-f", "jsonl", "--files-from", str(missing), EML[0]]) == EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"mailhdr: {missing}: No such file or directory" in captured.err
+
+
+def test_null_without_files_from_is_usage_error(capsys):
+    try:
+        main(["-0", EML[0]])
+    except SystemExit as exc:
+        assert exc.code == 2
+    else:
+        raise AssertionError("-0 without --files-from was accepted")
+    assert "requires --files-from" in capsys.readouterr().err
+
+
+def test_files_from_stdin_and_stdin_file(capsys):
+    assert main(["--files-from", "-", "-"]) == EXIT_ERROR
+    assert "stdin cannot be both" in capsys.readouterr().err
+
+
+def test_files_from_output_file_holds_every_record(tmp_path):
+    lst = _write_list(tmp_path, [*EML, str(FIXTURES / "sample.mbox")], b"\n")
+    out = tmp_path / "out.jsonl"
+    assert main(["-f", "jsonl", "--files-from", lst, "-o", str(out)]) == EXIT_OK
+    assert len(out.read_text(encoding="utf-8").splitlines()) == len(EML) + 8
+
+
+def _tree(tmp_path):
+    data = (FIXTURES / "gmail.eml").read_bytes()
+    top = tmp_path / "top"
+    (top / "sub").mkdir(parents=True)
+    for rel in ("b.eml", ".hidden.eml", "a.eml", "sub/c.eml"):
+        (top / rel).write_bytes(data)
+    (top / "link.eml").symlink_to(top / "a.eml")
+    (top / "linkdir").symlink_to(top / "sub")
+    return top
+
+
+def test_recursive_walk(tmp_path, capsys):
+    top = _tree(tmp_path)
+    assert main(["-f", "jsonl", "-r", str(top)]) == EXIT_OK
+    captured = capsys.readouterr()
+    assert _sources(captured.out) == [
+        str(top / rel) for rel in (".hidden.eml", "a.eml", "b.eml", "sub/c.eml")
+    ]
+    assert f"mailhdr: {top / 'link.eml'}: skipped (not a regular file)" in captured.err
+    assert f"mailhdr: {top / 'linkdir'}: skipped (not a regular file)" in captured.err
+
+
+def test_directory_without_recursive(tmp_path, capsys):
+    top = _tree(tmp_path)
+    assert main(["-f", "jsonl", str(top), EML[0]]) == EXIT_ERROR
+    captured = capsys.readouterr()
+    assert f"mailhdr: {top}: Is a directory (use -r)" in captured.err
+    assert _sources(captured.out) == [EML[0]]
+
+
+def test_glob_expands_sorted(capsys):
+    assert main(["-f", "jsonl", "-g", str(FIXTURES / "*.eml")]) == EXIT_OK
+    assert _sources(capsys.readouterr().out) == EML
+
+
+def test_glob_no_match(tmp_path, capsys):
+    pattern = str(tmp_path / "*.eml")
+    assert main(["-f", "jsonl", "-g", pattern, EML[0]]) == EXIT_ERROR
+    captured = capsys.readouterr()
+    assert f"mailhdr: {pattern}: no files match" in captured.err
+    assert _sources(captured.out) == [EML[0]]
+
+
+def test_pattern_literal_without_glob(tmp_path, capsys):
+    (tmp_path / "msg1.eml").write_bytes((FIXTURES / "gmail.eml").read_bytes())
+    name = str(tmp_path / "msg[1].eml")
+    assert main(["-f", "jsonl", name]) == EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"mailhdr: {name}: No such file or directory" in captured.err
+
+
+def test_files_from_entries_not_globbed(tmp_path, capsys):
+    (tmp_path / "msg1.eml").write_bytes((FIXTURES / "gmail.eml").read_bytes())
+    name = str(tmp_path / "msg[1].eml")
+    lst = _write_list(tmp_path, [name], b"\n")
+    assert main(["-f", "jsonl", "-g", "--files-from", lst]) == EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"mailhdr: {name}: No such file or directory" in captured.err

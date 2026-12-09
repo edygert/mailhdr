@@ -11,7 +11,7 @@ command-line tool and as a Python library. For each message it outputs:
   strings. `mailhdr` makes no judgment about them.
 
 The command writes a terminal text report or JSON Lines; the library returns `Report`
-dataclasses (see [Library use](#library-use)). Version: 0.5.1.
+dataclasses (see [Library use](#library-use)). Version: 0.6.0.
 
 ## Scope
 
@@ -55,7 +55,7 @@ mailhdr --help
 ```
 
 To install a specific release tag or commit, append `@<ref>` to the URL, for example
-`git+https://github.com/edygert/mailhdr@v0.5.1`.
+`git+https://github.com/edygert/mailhdr@v0.6.0`.
 
 To update an installation made from the GitHub URL without a ref to the latest commit on
 `master`:
@@ -110,7 +110,7 @@ mailhdr does not wait for typed input.
 | `-g`, `--glob` | Expand a `FILE` argument that contains `*`, `?`, or `[` as a pattern |
 | `--mbox-split strict` (default) | A `From ` line separates 2 messages only when it is at offset 0 or directly follows an empty line, and the next line is a header field (`^[\x21-\x39\x3b-\x7e]+:`). A body line that starts with an unescaped `From ` therefore does not split a message. |
 | `--mbox-split stdlib` | Split as Python's `mailbox.mbox` does: every line that starts with `From ` starts a message, whether or not an empty line precedes it |
-| `--version` | Print `mailhdr 0.5.1` |
+| `--version` | Print `mailhdr 0.6.0` |
 
 Exit codes:
 

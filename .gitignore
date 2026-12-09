@@ -18,3 +18,4 @@ wheels/
 /*.eml
 /*.msg
 mail-corpora/
+sample/

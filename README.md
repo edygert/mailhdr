@@ -91,16 +91,23 @@ pip install --force-reinstall git+https://github.com/edygert/mailhdr   # update 
 ## Usage
 
 ```
-mailhdr [-f text|jsonl] [-o OUT] [--mbox-split strict|stdlib] FILE [FILE ...]
+mailhdr [-f text|jsonl] [-o OUT] [--files-from LIST [-0]] [-r] [-g]
+        [--mbox-split strict|stdlib] [FILE ...]
 ```
 
-`FILE` is a path, or `-` for stdin. `-` may be given at most once.
+`FILE` is a path, or `-` for stdin. `-` may be given at most once. With no `FILE` and no
+`--files-from`, mailhdr reads stdin. If stdin is a terminal, that is a usage error instead, so
+mailhdr does not wait for typed input.
 
 | Option | Meaning |
 |---|---|
 | `-f text` (default) | Terminal report, 1 section per message |
 | `-f jsonl` | 1 JSON object per message, 1 object per line, ASCII-only |
 | `-o OUT` | Write the output to `OUT` (UTF-8) instead of stdout |
+| `--files-from LIST` | Read input paths from the file `LIST`, 1 per line. `-` reads the list from stdin. See [Many files](#many-files) |
+| `-0`, `--null` | The paths in `LIST` are separated by NUL bytes, as `find -print0` writes them |
+| `-r`, `--recursive` | Process every regular file in a directory and its subdirectories |
+| `-g`, `--glob` | Expand a `FILE` argument that contains `*`, `?`, or `[` as a pattern |
 | `--mbox-split strict` (default) | A `From ` line separates 2 messages only when it is at offset 0 or directly follows an empty line, and the next line is a header field (`^[\x21-\x39\x3b-\x7e]+:`). A body line that starts with an unescaped `From ` therefore does not split a message. |
 | `--mbox-split stdlib` | Split as Python's `mailbox.mbox` does: every line that starts with `From ` starts a message, whether or not an empty line precedes it |
 | `--version` | Print `mailhdr 0.5.1` |
@@ -112,16 +119,83 @@ Exit codes:
 | 0 | Every input was read |
 | 2 | An input could not be read, the arguments were invalid, or the output could not be written (including a closed stdout pipe) |
 
-An input that cannot be read is reported on stderr, and the remaining inputs are still processed.
+These input errors are reported on stderr, and the remaining inputs are still processed:
+
+- an input that cannot be read;
+- an input of 0 bytes (`empty input (0 bytes)`). It holds no message, so no report is written
+  for it;
+- a directory given without `-r` (`Is a directory (use -r)`);
+- a directory that `-r` cannot read;
+- a `-g` pattern that matches no file (`no files match`).
+
+The exit code is then 2. If `--files-from LIST` cannot be read, no input is processed.
 
 Examples:
 
 ```sh
 mailhdr message.eml                          # text report
 mailhdr -f jsonl mailbox.mbox -o out.jsonl   # 1 line per message
-mailhdr - < message.eml                      # read stdin
+mailhdr < message.eml                        # read stdin; same as: mailhdr - < message.eml
 mailhdr -f jsonl *.eml | jq -c '.auth[] | select(.method == "dmarc")'
 ```
+
+### Many files
+
+Each of these commands runs a single mailhdr process for all the files, so `-o OUT` holds the
+records of every input.
+
+```sh
+mailhdr -f jsonl evidence/*.eml               # the shell expands the pattern
+mailhdr -f jsonl -g 'evidence/*.eml'          # mailhdr expands the pattern
+mailhdr -f jsonl -r evidence/                 # every regular file under evidence/
+find evidence -type f -print0 | mailhdr -f jsonl --files-from - -0
+ls evidence/*.eml | mailhdr -f jsonl --files-from -
+```
+
+`-r DIR` processes the files of a directory, then its subdirectories, each in code-point order.
+Hidden names are included. Symbolic links and special files found in the walk are not
+followed. Each one is reported on stderr as `skipped (not a regular file)`, and the exit code
+does not change. A symbolic link given directly as `FILE` is opened.
+
+`--files-from LIST` paths are processed after the `FILE` arguments, in list order:
+
+- Only the separator (LF, or NUL with `-0`) is removed. A CR stays part of the name.
+- Empty entries are ignored.
+- A name that is not valid UTF-8 is accepted and names its file.
+- An entry `-` is the file `./-`, not stdin.
+- Entries are never expanded as patterns, even with `-g`.
+- `--files-from -` cannot be combined with a `-` FILE, because both would read stdin.
+
+A file name that contains a newline needs `find -print0` and `-0`.
+
+`-g` matters when no shell expands the pattern: a quoted pattern, a script variable, or the
+Windows `cmd.exe` and PowerShell, which pass `*.eml` unchanged. It also avoids the operating
+system's command-line length limit (`Argument list too long`): the shell passes 1 pattern, not
+every name. Without `-g`, every `FILE` is opened as written, so a missing `msg[1].eml` is an
+error and is never replaced by `msg1.eml`. `-g` uses Python's `glob.glob`, which differs from
+bash:
+
+- `{a,b}` and `~` are not expanded;
+- `[!a]` works, `[^a]` does not;
+- `**` acts as `*`;
+- matches are sorted by code point (`B.eml` before `a.eml`), not by the locale's collation
+  order.
+
+A name that starts with `.` matches only a pattern that starts with `.`, as in bash.
+
+`xargs` also works, for example `ls evidence/*.eml | xargs -d '\n' -r mailhdr -f jsonl`, with
+these constraints:
+
+- Give `-r`. Without it, an empty list still runs mailhdr once. Its stdin is then empty, which is
+  reported as `empty input (0 bytes)`, and `xargs` exits 123.
+- Give `-0` (with `find -print0`) or `-d '\n'`. The default `xargs` splits names at spaces and
+  interprets quotes.
+- Do not give `-o OUT`. `xargs` runs mailhdr once per batch of names, and each run empties
+  `OUT`. Redirect the output of the whole `xargs` command instead.
+- Do not give `-P` when the runs write to 1 pipe or file. A JSON line can be longer than the
+  4,096 bytes (`PIPE_BUF` on Linux) that a pipe writes as 1 unit, so lines from different runs
+  are mixed together. Give each run its own `-o` file, or use GNU `parallel`, which collects the
+  output of each run before printing it.
 
 ### Text report
 
@@ -393,15 +467,17 @@ Public API (the names in `mailhdr.__all__`):
 | `report_to_dict(report)` / `report_to_json(report)` | The JSON Lines object as a JSON-compatible `dict` / as a compact JSON string. `json.loads(report_to_json(r)) == report_to_dict(r)` |
 | `write_jsonl(reports, out)` / `write_text(reports, out)` / `format_report(report)` | The CLI's 2 output formats, written to a text stream or returned as a string |
 | `MboxSplit` | `STRICT` / `STDLIB`, the 2 `--mbox-split` modes |
-| `LoaderError` | Raised when an input file cannot be read |
+| `LoaderError` | Raised when an input file cannot be read, or holds 0 bytes |
 | `__version__` | The package version string |
 
 The submodules (`mailhdr.hops`, `mailhdr.auth`, `mailhdr.loader`, and the others) can be
 imported, but they are internal: their names and signatures can change in any release.
 
 `iter_reports` and `iter_reports_bytes` are generators. They parse 1 message per iteration step,
-and a `LoaderError` for an unreadable file is raised on the first iteration step, not at the
-call. Unlike the CLI, the library does not catch `LoaderError` and continue with the next input.
+and a `LoaderError` for an unreadable or 0-byte file is raised on the first iteration step, not at
+the call. Unlike the CLI, the library does not catch `LoaderError` and continue with the next
+input. `iter_reports_bytes` and `analyze_bytes` accept 0 bytes and return a report with every
+field empty, as in 0.5.1.
 
 The library does not configure logging. mail-parser writes warnings (for example
 `Email content 'report' not handled`) through the `mailparser` logger. The CLI sets that logger

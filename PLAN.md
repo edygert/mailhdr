@@ -623,3 +623,33 @@ Read first: `docs/duckdb.md`, `scripts/rewrite-surrogates.py`.
       and GitHub release "mailhdr 0.5.1".
 - **Status: complete (2026-12-08).** `uv run pytest`: 283 passed, 4 skipped. No source file
   other than `src/mailhdr/__init__.py` (the version string) changed.
+
+## Phase 17: input lists, stdin default, directories, empty input; version 0.6.0
+Read first: `src/mailhdr/cli.py` (`read_list`, `_Run`), `src/mailhdr/loader.py`
+(`iter_message_sources`), `README.md` (Usage, Many files).
+- [x] `loader.iter_message_sources`: a 0-byte file or stdin raises
+      `LoaderError("PATH: empty input (0 bytes)")`. Before, it produced 1 report with every field
+      empty and exit 0. `iter_reports_bytes` and `analyze_bytes` are unchanged.
+- [x] With no FILE and no `--files-from`, stdin is read when it is not a terminal; a terminal
+      stdin is a usage error (exit 2). `source` stays `-`.
+- [x] `--files-from LIST` (`-` = stdin) and `-0`/`--null`: paths separated by LF or NUL; only
+      the separator is removed; empty entries ignored; entries decoded with `os.fsdecode`;
+      processed after the FILE arguments; an entry `-` is `./-`; never glob-expanded.
+- [x] `-r`/`--recursive`: `os.walk` with `followlinks=False`; the files of a directory, then its
+      subdirectories, in code-point order; hidden names included; symbolic links and special
+      files in the walk reported as skipped without changing the exit code. A directory without
+      `-r` is an error.
+- [x] `-g`/`--glob`: a FILE argument that contains `*`, `?`, or `[` is expanded with
+      `glob.glob`, sorted by code point; 0 matches is an error. Opt-in, so that a missing literal
+      name such as `msg[1].eml` is never replaced by `msg1.eml`.
+- [x] `README.md`: Usage table, input errors, and a "Many files" section with the `xargs`
+      constraints (`-r`; `-0` or `-d '\n'`; no `-o` with batches; no `-P` into 1 pipe, because
+      a JSON line can exceed the 4,096-byte `PIPE_BUF`).
+- [x] Version 0.6.0: `__version__` and the 3 version references in `README.md`.
+- [ ] Tag `v0.6.0` and GitHub release "mailhdr 0.6.0".
+- **Status: complete except the tag and release (2026-12-09).** `uv run pytest`: 306 passed,
+  4 skipped. The text and JSON Lines output of the 8 `tests/fixtures/*.eml` and 2
+  `tests/fixtures/*.mbox` files is byte-identical to 0.5.1. `find tests/fixtures -type f | sort
+  | mailhdr -f jsonl --files-from -` output is byte-identical to the same list passed through
+  `xargs -d '\n'` (32 records), and `-r tests/fixtures` yields the same 32 sources.
+- **Exit criteria:** `uv run pytest` passes; output for existing inputs is unchanged from 0.5.1.

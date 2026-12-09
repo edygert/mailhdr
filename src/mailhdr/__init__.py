@@ -5,7 +5,7 @@ The names in ``__all__`` are the public library API. The submodules (``mailhdr.h
 signatures may change in any release.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 
 from mailhdr.api import analyze_bytes, iter_reports, iter_reports_bytes  # noqa: E402
 from mailhdr.loader import LoaderError, MboxSplit  # noqa: E402
